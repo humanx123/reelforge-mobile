@@ -8,7 +8,7 @@
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
-    "test": "node --test test/",
+    "test": "node --test test/*.test.mjs",
     "android": "vite build && npx cap sync android",
     "apk": "vite build && npx cap sync android && cd android && gradlew.bat assembleRelease"
   },
