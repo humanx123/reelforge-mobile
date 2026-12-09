@@ -331,11 +331,14 @@ async function saveAndShare(blob, name, { share = true } = {}) {
   if (native()) {
     const { Filesystem, Directory } = await import('@capacitor/filesystem');
     const data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
-    const saved = await Filesystem.writeFile({ path: `ReelForge/${name}`, data, directory: Directory.Documents, recursive: true });
+    // Documents is visible in the Files app; when Android refuses it (scoped storage) the app's own folder works.
+    let saved, where = 'Documentos/ReelForge';
+    try { saved = await Filesystem.writeFile({ path: `ReelForge/${name}`, data, directory: Directory.Documents, recursive: true }); }
+    catch { saved = await Filesystem.writeFile({ path: `ReelForge/${name}`, data, directory: Directory.External, recursive: true }); where = 'la carpeta de la app'; }
     if (share) {
       const { Share } = await import('@capacitor/share');
       await Share.share({ title: name, files: [saved.uri], dialogTitle: 'Publicar o guardar el reel' }).catch(() => {});
-    } else toast('Guardado en Documentos/ReelForge');
+    } else toast(`Guardado en ${where}`);
     return;
   }
   const file = new File([blob], name, { type: blob.type });
@@ -438,7 +441,7 @@ function settingsView() {
   const lang = h('select', {}, [['es', 'Español'], ['en', 'English']].map(([v, l]) => h('option', { value: v, selected: c.lang === v }, l)));
   let power = c.power;
   const powers = h('div', { class: 'seg' }, Object.entries(LLM.POWERS).map(([id, x]) =>
-    h('button', { class: id === power ? 'on' : '', onclick: (e) => { power = id; powers.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); } }, x.label)));
+    h('button', { class: id === power ? 'on' : '', onclick: (e) => { power = id; powers.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); S.data.settings = { ...S.data.settings, power }; save().then(() => toast(`Potencia ${x.label}`)); } }, x.label)));
   const out = h('p', { class: 'muted' });
   const collect = () => ({
     ...S.data.settings,

@@ -82,13 +82,23 @@ async function pickAudioCodec() {
   }
   return null;
 }
+// Best encoder the phone offers: H.264 at 1080×1920, then H.264 at 720×1280 (many hardware encoders cap the
+// height at 1088 in portrait), then VP9 in MP4 as the software fallback that every WebView ships.
 async function pickVideoCodec() {
-  for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42003e', 'avc1.42001f']) {
-    try {
-      if ((await VideoEncoder.isConfigSupported({ codec, width: W, height: H, bitrate: 8e6, framerate: FPS })).supported) return codec;
-    } catch { /* next */ }
+  const tries = [];
+  for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42003e', 'avc1.42001f']) tries.push({ codec, mux: 'avc', w: W, h: H });
+  for (const codec of ['avc1.64001f', 'avc1.4d001f', 'avc1.42001f']) tries.push({ codec, mux: 'avc', w: 720, h: 1280 });
+  tries.push({ codec: 'vp09.00.40.08', mux: 'vp9', w: W, h: H });
+  tries.push({ codec: 'vp09.00.31.08', mux: 'vp9', w: 720, h: 1280 });
+  for (const t of tries) {
+    for (const hardwareAcceleration of ['no-preference', 'prefer-software']) {
+      try {
+        const cfg = { codec: t.codec, width: t.w, height: t.h, bitrate: t.w === W ? 8e6 : 5e6, framerate: FPS, hardwareAcceleration };
+        if ((await VideoEncoder.isConfigSupported(cfg)).supported) return { ...t, cfg };
+      } catch { /* next */ }
+    }
   }
-  throw new Error('Este teléfono no puede codificar video H.264 desde el navegador. Actualiza Chrome / Android System WebView.');
+  throw new Error('Este teléfono no puede codificar video desde la app. Actualiza Android System WebView.');
 }
 
 export async function exportMp4(proj, opts, { voiceBuffer, onProgress = () => {}, signal } = {}) {
@@ -96,27 +106,33 @@ export async function exportMp4(proj, opts, { voiceBuffer, onProgress = () => {}
   const times = proj.times;
   const duration = (times[times.length - 1]?.end ?? 5) + 1.6;
   const frames = Math.ceil(duration * FPS);
-  const vcodec = await pickVideoCodec();
+  const vc = await pickVideoCodec();
   const ac = typeof AudioEncoder !== 'undefined' ? await pickAudioCodec() : null;
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
     target,
-    video: { codec: 'avc', width: W, height: H, frameRate: FPS },
+    video: { codec: vc.mux, width: vc.w, height: vc.h, frameRate: FPS },
     ...(ac ? { audio: { codec: ac.mux, sampleRate: 48000, numberOfChannels: 2 } } : {}),
     fastStart: 'in-memory',
     firstTimestampBehavior: 'offset',
   });
   let fail;
   const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => { fail = e; } });
-  venc.configure({ codec: vcodec, width: W, height: H, bitrate: 8_000_000, framerate: FPS, latencyMode: 'quality' });
+  venc.configure({ ...vc.cfg, latencyMode: 'quality' });
 
   const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
   const ctx = canvas.getContext('2d');
+  // Smaller encoders get a scaled copy of the full 1080×1920 frame.
+  const mk = (w, h) => (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h }));
+  const out = vc.w === W ? canvas : mk(vc.w, vc.h);
+  const octx = out === canvas ? null : out.getContext('2d');
+  if (octx) octx.imageSmoothingQuality = 'high';
   for (let i = 0; i < frames; i++) {
     if (signal?.aborted) { venc.close(); throw new Error('Exportación cancelada.'); }
     if (fail) throw fail;
     drawFrame(ctx, proj, i / FPS, opts);
-    const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+    if (octx) octx.drawImage(canvas, 0, 0, vc.w, vc.h);
+    const frame = new VideoFrame(out, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
     venc.encode(frame, { keyFrame: i % (FPS * 2) === 0 });
     frame.close();
     while (venc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 4));
