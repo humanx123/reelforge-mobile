@@ -6,6 +6,11 @@ import { SKILLS, STAGES, isOn } from './skills.js';
 import { ICON_NAMES } from './icons.js';
 import { drawFrame, THEMES, W, H } from './renderer.js';
 import { exportMp4, canExport } from './exporter.js';
+import * as CL from './cloud.js';
+import * as PR from './pair.js';
+import * as NT from './notify.js';
+import * as CH from './channels.js';
+import { scanQr } from './qr.js';
 
 // ── tiny DOM helper ──
 function h(tag, attrs = {}, ...kids) {
@@ -33,7 +38,7 @@ function toast(msg, kind = '') {
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ── state ──
-const S = { session: null, data: null, busy: false };
+const S = { session: null, data: null, busy: false, prefill: null };
 const cfg = () => ({ ...LLM.DEFAULT_SETTINGS, ...(S.data?.settings || {}) });
 const save = () => ST.saveData(S.session, S.data);
 const project = (id) => S.data.projects.find((p) => p.id === id);
@@ -56,26 +61,36 @@ async function boot() {
   if (s) {
     try { S.session = s; S.data = await ST.loadData(s); } catch { S.session = null; await ST.logout(); }
   }
+  NT.onTap(go);
   route();
+  if (S.data) {
+    const due = S.data.projects.filter((p) => p.schedule?.at && !p.published && p.schedule.at <= Date.now());
+    if (due.length) toast(`📣 Tienes ${due.length} reel${due.length > 1 ? 's' : ''} programado${due.length > 1 ? 's' : ''} para publicar. Míralos en Producción.`);
+  }
 }
 
 function route() {
   if (!S.session) return authView();
   const [view, id, tab] = location.hash.replace(/^#\/?/, '').split('/');
   if (view === 'p' && project(id)) return shell('proyectos', projectView(project(id), tab || 'guion'));
-  if (view === 'proyectos') return shell('proyectos', projectsView());
+  if (view === 'proyectos' || view === 'produccion') return shell('produccion', productionView(id));
+  if (view === 'canales') return shell('canales', channelsView(id));
   if (view === 'skills') return shell('skills', skillsView());
-  if (view === 'ajustes') return shell('ajustes', settingsView());
+  if (view === 'ajustes') {
+    const sub = { nube: cloudView, pc: pcView, manual: manualView, guia: guideView }[id];
+    return shell('ajustes', sub ? sub() : settingsView());
+  }
   return shell('crear', createView());
 }
 
 function shell(active, content) {
-  const nav = [['crear', '＋', 'Crear'], ['proyectos', '▦', 'Proyectos'], ['skills', '✦', 'Skills'], ['ajustes', '⚙', 'Ajustes']];
+  const nav = [['crear', '＋', 'Crear'], ['produccion', '▦', 'Producción'], ['canales', '◎', 'Canales'], ['skills', '✦', 'Skills'], ['ajustes', '⚙', 'Ajustes']];
   const c = cfg();
+  const engine = !c.baseUrl ? 'Conecta el motor' : CL.isCloud(c.baseUrl) ? `☁ Mi servidor · ${LLM.POWERS[c.power]?.label}` : c.pc ? `💻 Mi PC · ${LLM.POWERS[c.power]?.label}` : `FreeLLMAPI · ${LLM.POWERS[c.power]?.label}`;
   $app.replaceChildren(
     h('header', { class: 'top' },
       h('div', { class: 'brand' }, h('span', { class: 'dot' }), 'ReelForge'),
-      h('button', { class: `engine ${c.baseUrl ? 'ok' : 'no'}`, onclick: () => go('#/ajustes') }, c.baseUrl ? `FreeLLMAPI · ${LLM.POWERS[c.power]?.label}` : 'Configura el motor')),
+      h('button', { class: `engine ${c.baseUrl ? 'ok' : 'no'}`, onclick: () => go('#/ajustes') }, engine)),
     h('main', { class: 'view' }, content),
     h('nav', { class: 'tabs' }, nav.map(([id, ic, label]) =>
       h('button', { class: active === id ? 'on' : '', onclick: () => go(`#/${id}`) }, h('i', {}, ic), h('span', {}, label)))));
@@ -83,42 +98,72 @@ function shell(active, content) {
 }
 
 // ── auth ──
+const isEmail = (x) => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(String(x || '').trim());
+
+// The personal cloud server is created (or found again) from the account's email and password.
+async function linkCloud(email, password, { quiet = false } = {}) {
+  const run = async (log) => {
+    log?.('Generando tu dirección y tu clave…');
+    const cl = await CL.provision(email, password);
+    const st = { ...S.data.settings, cloud: cl };
+    if (!st.baseUrl) Object.assign(st, { baseUrl: cl.baseUrl, apiKey: cl.apiKey, model: 'auto' });
+    S.data.settings = st;
+    await save();
+    return cl;
+  };
+  if (quiet) { try { return await run(); } catch { return null; } }
+  return busy('Creando tu servidor personal…', run);
+}
+
 async function authView() {
   const users = await ST.listUsers();
   let mode = users.length ? 'login' : 'register';
-  const name = h('input', { placeholder: 'Usuario', autocomplete: 'username', autocapitalize: 'none', value: users[0] || '' });
+  const name = h('input', { type: 'email', placeholder: 'Tu correo', autocomplete: 'email', autocapitalize: 'none', inputmode: 'email', value: users[0] || '' });
   const pass = h('input', { type: 'password', placeholder: 'Contraseña (mín. 8)', autocomplete: 'current-password' });
   const btn = h('button', { class: 'primary big' });
   const sw = h('button', { class: 'link' });
   const paint = () => {
-    btn.textContent = mode === 'login' ? 'Entrar' : 'Crear cuenta';
+    btn.textContent = mode === 'login' ? 'Entrar' : 'Crear cuenta y mi servidor';
     sw.textContent = mode === 'login' ? '¿Nuevo? Crea tu cuenta' : 'Ya tengo cuenta';
     pass.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
   };
   sw.onclick = () => { mode = mode === 'login' ? 'register' : 'login'; paint(); };
   const submit = async () => {
+    const email = name.value.trim().toLowerCase(), pw = pass.value;
     try {
-      S.session = mode === 'login' ? await ST.login(name.value, pass.value) : await ST.register(name.value, pass.value);
+      S.session = mode === 'login' ? await ST.login(email, pw) : await ST.register(email, pw);
       S.data = await ST.loadData(S.session);
-      if (!S.data.settings?.baseUrl) go('#/ajustes'); else go('#/crear');
-      route();
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) { return toast(e.message, 'err'); }
+    if (!S.data.settings?.cloud && isEmail(email)) await linkCloud(email, pw, { quiet: mode === 'login' });
+    go(!S.data.settings?.baseUrl ? '#/ajustes' : S.data.settings?.cloud && !S.data.settings.cloud.fed ? '#/ajustes/nube' : '#/crear');
+    route();
   };
   btn.onclick = submit;
   pass.onkeydown = (e) => e.key === 'Enter' && submit();
   paint();
   $app.replaceChildren(h('div', { class: 'auth' },
-    h('div', { class: 'logo' }, h('span', { class: 'dot big' }), h('h1', {}, 'ReelForge'), h('p', {}, 'Shorts y Reels animados con tu propio motor FreeLLMAPI')),
+    h('div', { class: 'logo' }, h('span', { class: 'dot big' }), h('h1', {}, 'ReelForge'), h('p', {}, 'Shorts y Reels animados con tu propio servidor de IA')),
     h('div', { class: 'card' }, name, pass, btn, sw),
     users.length ? h('div', { class: 'chips' }, users.map((u) => h('button', { class: 'chip', onclick: () => { name.value = u; mode = 'login'; paint(); pass.focus(); } }, u))) : null,
-    h('p', { class: 'fine' }, 'Tu cuenta, tu servidor y tu clave se guardan cifrados sólo en este teléfono. Ningún servidor de ReelForge los ve.')));
+    h('p', { class: 'fine' }, 'Con tu correo se crea tu servidor personal de IA (dirección y clave propias). Tu contraseña nunca sale del teléfono; tus videos, imágenes y proyectos se guardan cifrados sólo aquí.')));
 }
 
 // ── create ──
 function createView() {
-  const topic = h('textarea', { rows: 3, placeholder: 'Ej.: Encontraron microplásticos en testículos humanos y caninos' });
-  const source = h('textarea', { rows: 4, placeholder: 'Opcional: pega la noticia, el resumen del estudio o tus notas. La IA no inventará nada fuera de esto.' });
-  const det = h('details', {}, h('summary', {}, 'Fuente o notas'), source);
+  const pre = S.prefill; S.prefill = null;
+  const topic = h('textarea', { rows: 3, placeholder: 'Ej.: Encontraron microplásticos en testículos humanos y caninos', value: pre?.topic || '' });
+  const source = h('textarea', { rows: 4, placeholder: 'Opcional: pega la noticia, el resumen del estudio o tus notas. La IA no inventará nada fuera de esto.', value: pre?.source || '' });
+  const fileBtn = h('button', { class: 'ghost small', onclick: async () => {
+    const f = await pickFile('.txt,.md,.srt,.vtt,.csv,.json,.html,text/*');
+    if (!f) return;
+    if (f.size > 400000) return toast('El archivo es muy grande: usa uno de texto de menos de 400 KB.', 'err');
+    let t = await f.text();
+    if (/\.html?$/i.test(f.name)) t = new DOMParser().parseFromString(t, 'text/html').body.innerText;
+    if (/\.(srt|vtt)$/i.test(f.name)) t = t.replace(/^\d+\s*$|^[\d:.,]+ --> .*$|^WEBVTT.*$/gm, '').replace(/\n{2,}/g, '\n');
+    source.value = (source.value ? `${source.value}\n\n` : '') + t.trim().slice(0, 12000);
+    det.open = true; toast(`Fuente cargada: ${f.name}`);
+  } }, '📄 Abrir archivo del teléfono');
+  const det = h('details', { open: !!pre?.source }, h('summary', {}, 'Fuente o notas'), source, fileBtn);
   const go1 = async () => {
     if (!topic.value.trim()) return toast('Escribe el tema del video.');
     const c = cfg();
@@ -149,20 +194,65 @@ function createView() {
     h('h2', {}, 'Nuevo reel'),
     h('div', { class: 'card' }, h('label', {}, 'Tema'), topic, det,
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: go1 }, 'Escribir guion'), h('button', { class: 'ghost', onclick: auto }, '⚡ Todo automático'))),
-    !cfg().baseUrl ? h('div', { class: 'note warn' }, 'Primero conecta tu servidor FreeLLMAPI en ', h('a', { href: '#/ajustes' }, 'Ajustes › Motor'), '.') : null,
-    recent.length ? h('div', {}, h('h3', {}, 'Recientes'), recent.map(projectCard)) : null);
+    !cfg().baseUrl ? h('div', { class: 'note warn' }, 'Primero conecta tu motor de IA en ', h('a', { href: '#/ajustes' }, 'Ajustes › Conectar motor'), '.') : null,
+    recent.length ? h('div', {}, h('h3', {}, 'Recientes'), recent.map(projectCard), h('button', { class: 'link', onclick: () => go('#/produccion') }, 'Ver toda la producción ›')) : null);
 }
+
+function pickFile(accept) {
+  return new Promise((res) => {
+    const i = h('input', { type: 'file', accept, style: 'display:none' });
+    i.onchange = () => { res(i.files?.[0] || null); i.remove(); };
+    document.body.append(i); i.click();
+  });
+}
+
+// Draft → exported (not published) → scheduled → published.
+const STATUS = { borrador: ['Borrador', 'b'], listo: ['Sin publicar', 'l'], programado: ['Programado', 'p'], publicado: ['Publicado', 'ok'] };
+const statusOf = (p) => (p.published ? 'publicado' : p.schedule?.at ? 'programado' : p.exported ? 'listo' : 'borrador');
+const when = (t) => new Date(t).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 function projectCard(p) {
-  const state = p.board ? (p.publish ? 'listo para publicar' : 'escenas listas') : 'guion';
-  return h('button', { class: 'pcard', onclick: () => go(`#/p/${p.id}/${p.board ? 'video' : 'guion'}`) },
-    h('b', {}, p.title || p.topic), h('small', {}, `${new Date(p.created).toLocaleDateString()} · ${state}`));
+  const st = statusOf(p);
+  const desc = p.publish?.youtube?.description || p.publish?.instagram?.caption || p.hook || '';
+  const sub = st === 'publicado' ? `Publicado ${when(p.published)}${p.published_on?.length ? ` · ${p.published_on.join(', ')}` : ''}`
+    : st === 'programado' ? `Para el ${when(p.schedule.at)}${p.schedule.nets?.length ? ` · ${p.schedule.nets.join(', ')}` : ''}`
+    : st === 'listo' ? `Exportado ${when(p.exported)}` : `${new Date(p.created).toLocaleDateString()} · ${p.board ? 'escenas listas' : 'guion'}`;
+  return h('button', { class: 'pcard', onclick: () => go(`#/p/${p.id}/${p.board ? (st === 'borrador' ? 'video' : 'publicar') : 'guion'}`) },
+    h('div', { class: 'ph' }, h('b', {}, p.title || p.topic), h('span', { class: `badge ${STATUS[st][1]}` }, STATUS[st][0])),
+    desc ? h('p', { class: 'pdesc' }, desc.slice(0, 140)) : null,
+    h('small', {}, sub));
 }
 
-function projectsView() {
-  const list = S.data.projects;
-  return h('section', {}, h('h2', {}, 'Proyectos'),
-    list.length ? list.map(projectCard) : h('p', { class: 'muted' }, 'Aún no hay proyectos. Crea el primero en «Crear».'));
+function productionView(filter = 'todos') {
+  const all = S.data.projects;
+  const count = (k) => all.filter((p) => statusOf(p) === k).length;
+  const list = filter === 'todos' ? all : all.filter((p) => statusOf(p) === filter);
+  const sorted = filter === 'programado' ? [...list].sort((a, b) => a.schedule.at - b.schedule.at) : list;
+  const files = h('div', {});
+  const loadFiles = async () => {
+    if (!native()) { files.replaceChildren(h('p', { class: 'fine' }, 'En la versión web los videos exportados quedan guardados en esta app (abre cada proyecto › Video).')); return; }
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    const rows = [];
+    for (const [dir, label] of [[Directory.Documents, 'Documentos/ReelForge'], [Directory.External, 'Carpeta de la app']]) {
+      try {
+        const r = await Filesystem.readdir({ path: 'ReelForge', directory: dir });
+        for (const f of r.files || []) rows.push({ ...f, dir, label });
+      } catch { /* folder not created yet */ }
+    }
+    if (!rows.length) { files.replaceChildren(h('p', { class: 'fine' }, 'Aún no hay videos guardados en el teléfono.')); return; }
+    rows.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+    files.replaceChildren(...rows.map((f) => h('div', { class: 'frow' },
+      h('div', {}, h('b', {}, f.name), h('small', {}, `${f.label} · ${(Number(f.size || 0) / 1e6).toFixed(1)} MB`)),
+      h('button', { class: 'ghost small', onclick: async () => {
+        const { Share } = await import('@capacitor/share');
+        await Share.share({ title: f.name, files: [f.uri], dialogTitle: 'Abrir, publicar o enviar' }).catch(() => {});
+      } }, 'Abrir ↗'))));
+  };
+  return h('section', {}, h('h2', {}, 'Producción'),
+    h('div', { class: 'filters' }, [['todos', `Todos ${all.length}`], ['borrador', `Borradores ${count('borrador')}`], ['listo', `Sin publicar ${count('listo')}`], ['programado', `Programados ${count('programado')}`], ['publicado', `Publicados ${count('publicado')}`]]
+      .map(([id, l]) => h('button', { class: `chip ${filter === id ? 'on' : ''}`, onclick: () => go(`#/produccion/${id}`) }, l))),
+    sorted.length ? sorted.map(projectCard) : h('p', { class: 'muted' }, all.length ? 'Nada en este filtro.' : 'Aún no hay videos. Crea el primero en «Crear».'),
+    h('details', { class: 'card', ontoggle: (e) => e.target.open && loadFiles() }, h('summary', {}, '📁 Videos guardados en el teléfono'), files));
 }
 
 // ── project ──
@@ -244,10 +334,39 @@ function scenesTab(p) {
       const icon = h('select', { onchange: async (e) => { s.icon = e.target.value; await save(); } }, ICON_NAMES.map((n) => h('option', { value: n, selected: n === s.icon }, n)));
       const kind = h('select', { disabled: i === 0 || i === p.board.length - 1, onchange: async (e) => { s.kind = e.target.value; p.board = SC.normalizeBoard({ scenes: p.board }, p); await save(); route(); } },
         kinds.map((k) => h('option', { value: k, selected: k === s.kind }, k)));
-      return h('div', { class: 'scene' }, h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), kind, icon), head, h('small', {}, s.text));
+      const thumb = h('div', { class: 'thumb' });
+      if (s.img) ST.loadImage(S.session, s.img).then((b) => { if (b) thumb.style.backgroundImage = `url(${URL.createObjectURL(b)})`; });
+      const photo = h('div', { class: 'photo' }, thumb,
+        h('button', { class: 'ghost small', onclick: async () => {
+          const f = await pickFile('image/*');
+          if (!f) return;
+          try {
+            const blob = await shrinkImage(f);
+            if (s.img) await ST.deleteImage(S.session, s.img);
+            s.img = uid(); await ST.saveImage(S.session, s.img, blob); await save(); route();
+          } catch { toast('No se pudo leer esa imagen.', 'err'); }
+        } }, s.img ? '📷 Cambiar foto' : '📷 Foto de fondo'),
+        s.img ? h('button', { class: 'link', onclick: async () => { await ST.deleteImage(S.session, s.img); delete s.img; await save(); route(); } }, 'Quitar') : null);
+      return h('div', { class: 'scene' }, h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), kind, icon), head, h('small', {}, s.text), photo);
     })),
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: plan }, '↻ Replanear'), h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/voz`) }, 'Siguiente: voz ›')));
 }
+
+// Photos are reduced to the video size before saving, to keep the phone's storage light.
+async function shrinkImage(file) {
+  const bmp = await createImageBitmap(file);
+  const r = Math.min(1, 1440 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * r); c.height = Math.round(bmp.height * r);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('img'))), 'image/jpeg', 0.86));
+}
+const loadImages = (p) => Promise.all((p.board || []).map(async (sc) => {
+  if (!sc.img) return null;
+  const b = await ST.loadImage(S.session, sc.img).catch(() => null);
+  return b ? createImageBitmap(b).catch(() => null) : null;
+}));
 
 // ── live preview ──
 function preview(p, { compact = false } = {}) {
@@ -258,8 +377,9 @@ function preview(p, { compact = false } = {}) {
   const proj = { ...p, times: SC.phraseTimes(p, p.voiceDur) };
   const total = SC.videoLength(proj.times);
   const bar = h('input', { type: 'range', min: 0, max: total, step: 0.01, value: 0.6 });
-  let t = 0.6, playing = false, raf = 0, last = 0, audio = null, audioUrl = null;
-  const draw = () => drawFrame(ctx, proj, t, { theme: c.theme, power: c.power, closer: c.closer, handle: c.handle });
+  let t = 0.6, playing = false, raf = 0, last = 0, audio = null, audioUrl = null, images = [];
+  const draw = () => drawFrame(ctx, proj, t, { theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, images });
+  if (p.board?.some((sc) => sc.img)) loadImages(p).then((x) => { images = x; draw(); });
   const loop = (now) => {
     if (!playing) return;
     if (!canvas.isConnected) { stop(); return; }
@@ -339,7 +459,7 @@ async function saveAndShare(blob, name, { share = true } = {}) {
       const { Share } = await import('@capacitor/share');
       await Share.share({ title: name, files: [saved.uri], dialogTitle: 'Publicar o guardar el reel' }).catch(() => {});
     } else toast(`Guardado en ${where}`);
-    return;
+    return { uri: saved.uri, where, name };
   }
   const file = new File([blob], name, { type: blob.type });
   if (share && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }).catch(() => {}); return; }
@@ -361,13 +481,18 @@ function videoTab(p) {
       const blobV = p.voiceDur ? await ST.loadVoice(S.session, p.id) : null;
       const voiceBuffer = blobV ? await new AudioContext().decodeAudioData(await blobV.arrayBuffer()) : null;
       const proj = { ...p, times: SC.phraseTimes(p, p.voiceDur) };
-      return exportMp4(proj, { theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16 }, {
+      const images = await loadImages(p);
+      return exportMp4(proj, { theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, images }, {
         voiceBuffer, onProgress: (x) => { log(`${Math.round(x * 100)} %`); bar.firstChild.style.width = `${x * 100}%`; },
       });
     });
     if (!blob) return;
-    p.exported = Date.now(); await save();
-    await saveAndShare(blob, fileName(p), { share });
+    p.exported = Date.now();
+    if (!native()) await ST.saveVideo(S.session, p.id, blob).catch(() => {});
+    const file = await saveAndShare(blob, fileName(p), { share });
+    if (file) p.file = file;
+    await save();
+    route();
   };
   return h('div', {},
     preview(p),
@@ -375,7 +500,11 @@ function videoTab(p) {
     !canExport() ? h('div', { class: 'note warn' }, 'Este navegador no puede exportar video. Usa la app de Android o Chrome actualizado.') : null,
     bar,
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => exportIt(false) }, '⬇ Guardar MP4'), h('button', { class: 'primary', onclick: () => exportIt(true) }, '↗ Exportar y compartir')),
-    h('button', { class: 'link', onclick: () => go(`#/p/${p.id}/publicar`) }, 'Textos para publicar ›'));
+    p.exported && !native() ? h('button', { class: 'ghost', onclick: async () => {
+      const b = await ST.loadVideo(S.session, p.id);
+      if (b) await saveAndShare(b, fileName(p), { share: true }); else toast('Ese video ya no está guardado: expórtalo otra vez.');
+    } }, `▶ Último video (${when(p.exported)})`) : null,
+    h('button', { class: 'link', onclick: () => go(`#/p/${p.id}/publicar`) }, 'Textos para publicar y programar ›'));
 }
 
 // ── publish ──
@@ -404,11 +533,54 @@ function publishTab(p) {
       x.pinned ? netCard('Comentario fijado', [x.pinned]) : null,
       h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: gen }, '↻ Reescribir'), h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/video`) }, '↗ Compartir el video'))),
     h('p', { class: 'fine' }, 'Al compartir, elige la app de YouTube, Instagram, TikTok o Facebook y pega el texto copiado.'),
+    scheduleCard(p),
     h('button', { class: 'link danger', onclick: async () => {
-      if (!confirm('¿Borrar este proyecto y su voz? No se puede deshacer.')) return;
+      if (!confirm('¿Borrar este proyecto, su voz, sus fotos y su video? No se puede deshacer.')) return;
+      await NT.cancelPost(p);
       await ST.deleteVoice(S.session, p.id);
+      await ST.deleteVideo(S.session, p.id).catch(() => {});
+      for (const sc of p.board || []) if (sc.img) await ST.deleteImage(S.session, sc.img);
       S.data.projects = S.data.projects.filter((q) => q.id !== p.id); await save(); go('#/proyectos');
     } }, 'Borrar proyecto'));
+}
+
+const NETS = ['YouTube', 'Instagram', 'TikTok', 'Facebook'];
+const localInput = (t) => { const d = new Date(t - new Date(t).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+
+function scheduleCard(p) {
+  const st = statusOf(p);
+  const next = p.schedule?.at || (() => { const d = new Date(Date.now() + 864e5); d.setHours(19, 0, 0, 0); return d.getTime(); })();
+  const at = h('input', { type: 'datetime-local', value: localInput(next), min: localInput(Date.now()) });
+  const picked = new Set(p.schedule?.nets || p.published_on || NETS);
+  const nets = h('div', { class: 'chips' }, NETS.map((n) => h('button', { class: `chip ${picked.has(n) ? 'on' : ''}`, onclick: (e) => {
+    picked.has(n) ? picked.delete(n) : picked.add(n); e.currentTarget.classList.toggle('on');
+  } }, n)));
+  const program = async () => {
+    const t = new Date(at.value).getTime();
+    if (!t || t < Date.now() + 60000) return toast('Elige una fecha y hora futuras.', 'err');
+    p.schedule = { at: t, nets: [...picked] };
+    delete p.published;
+    await save();
+    const ok = await NT.schedulePost(p, t).catch(() => false);
+    toast(ok ? `🔔 Te aviso el ${when(t)}` : native() ? 'Programado. Activa las notificaciones de ReelForge para recibir el aviso.' : `Programado para el ${when(t)}. En la web lo verás al abrir la app.`);
+    route();
+  };
+  const unschedule = async () => { await NT.cancelPost(p); delete p.schedule; await save(); route(); };
+  const markPublished = async () => {
+    p.published = Date.now(); p.published_on = [...picked]; await NT.cancelPost(p); delete p.schedule; await save();
+    toast('✔ Marcado como publicado'); route();
+  };
+  return h('div', { class: 'card sched' },
+    h('div', { class: 'ph' }, h('h3', {}, 'Programar y notificar'), h('span', { class: `badge ${STATUS[st][1]}` }, STATUS[st][0])),
+    st === 'publicado' ? h('p', { class: 'muted' }, `Publicado el ${when(p.published)}${p.published_on?.length ? ` en ${p.published_on.join(', ')}` : ''}.`) : null,
+    st === 'programado' ? h('p', { class: 'muted' }, `🔔 Aviso el ${when(p.schedule.at)}.`) : null,
+    field('Redes', nets), field('Fecha y hora de publicación', at),
+    h('div', { class: 'row' },
+      h('button', { class: 'ghost', onclick: program }, st === 'programado' ? '↻ Reprogramar' : '🔔 Programar aviso'),
+      h('button', { class: 'primary', onclick: markPublished }, '✔ Marcar publicado')),
+    st === 'programado' ? h('button', { class: 'link', onclick: unschedule }, 'Quitar la programación') : null,
+    st === 'publicado' ? h('button', { class: 'link', onclick: async () => { delete p.published; delete p.published_on; await save(); route(); } }, 'Marcar como no publicado') : null,
+    h('p', { class: 'fine' }, 'Las redes no permiten que otra app publique por ti sin su verificación; a la hora elegida ReelForge te avisa y, al tocar el aviso, abre este proyecto con los textos listos para copiar y el video para compartir.'));
 }
 
 // ── skills ──
@@ -428,67 +600,308 @@ function skillsView() {
         h('pre', {}, s.rules))))));
 }
 
+// ── channels ──
+function channelsView(openId) {
+  S.data.channels ||= [];
+  const net = h('select', {}, Object.entries(CH.NETS).map(([v, l]) => h('option', { value: v }, l)));
+  const handle = h('input', { placeholder: '@tucanal  o  enlace del canal', autocapitalize: 'none' });
+  const add = async () => {
+    const v = handle.value.trim();
+    if (!v) return toast('Escribe el @usuario o el enlace del canal.');
+    const ch = { id: uid(), net: net.value, handle: v, name: v, videos: [], notes: '', report: null, added: Date.now() };
+    if (ch.net === 'youtube') {
+      const r = await busy('Leyendo el canal de YouTube…', () => CH.fetchYoutube(v, cfg().cloud));
+      if (!r) return;
+      Object.assign(ch, { name: r.name || v, channelId: r.channelId, videos: r.videos, fetched: Date.now() });
+    }
+    S.data.channels.unshift(ch); await save(); go(`#/canales/${ch.id}`);
+  };
+  const open = S.data.channels.find((c) => c.id === openId);
+  if (open) return channelDetail(open);
+  return h('section', {}, h('h2', {}, 'Canales'),
+    h('p', { class: 'muted' }, 'Agrega tus canales y analízalos con las skills profesionales: qué funciona, qué no y qué reels hacer después.'),
+    h('div', { class: 'card' }, field('Red', net), field('Canal', handle), h('button', { class: 'primary', onclick: add }, '＋ Agregar canal'),
+      h('p', { class: 'fine' }, 'YouTube se lee solo (últimos 15 videos con vistas). En TikTok, Instagram y Facebook pegas tus títulos y números.')),
+    S.data.channels.map((c) => h('button', { class: 'pcard', onclick: () => go(`#/canales/${c.id}`) },
+      h('div', { class: 'ph' }, h('b', {}, c.name), h('span', { class: 'badge b' }, CH.NETS[c.net])),
+      h('small', {}, `${c.videos.length} videos${c.report ? ` · puntaje ${c.report.puntaje}/100 · analizado ${when(c.report.at)}` : ' · sin analizar'}`))));
+}
+
+function channelDetail(ch) {
+  const manual = h('textarea', { rows: 6, placeholder: 'Un video por línea:  Título | vistas\nEj.: Lo que nadie te dice del café | 12.4K', value: ch.net === 'youtube' ? '' : ch.videos.map((v) => `${v.title} | ${v.views}`).join('\n') });
+  const notes = h('textarea', { rows: 2, placeholder: 'Opcional: a quién le hablas, qué quieres lograr…', value: ch.notes || '' });
+  const keep = async () => { if (ch.net !== 'youtube') ch.videos = CH.parseManual(manual.value); ch.notes = notes.value.trim(); await save(); };
+  const r = ch.report;
+  const list = (title, arr) => (arr?.length ? h('div', {}, h('h4', {}, title), h('ul', {}, arr.map((x) => h('li', {}, x)))) : null);
+  return h('section', {},
+    h('div', { class: 'ptitle' }, h('button', { class: 'back', onclick: () => go('#/canales') }, '‹'), h('h2', {}, ch.name)),
+    h('div', { class: 'card' },
+      h('p', { class: 'muted' }, `${CH.NETS[ch.net]} · ${ch.handle}`),
+      ch.net === 'youtube'
+        ? h('div', {}, h('p', { class: 'fine' }, `${ch.videos.length} videos leídos${ch.fetched ? ` el ${when(ch.fetched)}` : ''}.`),
+          h('ol', { class: 'vids' }, ch.videos.slice(0, 15).map((v) => h('li', {}, v.title, v.views ? h('small', {}, ` · ${v.views.toLocaleString('es')} vistas`) : null))),
+          h('button', { class: 'ghost small', onclick: async () => {
+            const x = await busy('Actualizando…', () => CH.fetchYoutube(ch.channelId || ch.handle, cfg().cloud));
+            if (!x) return; Object.assign(ch, { videos: x.videos, fetched: Date.now() }); await save(); route();
+          } }, '↻ Actualizar videos'))
+        : field('Tus videos recientes', manual),
+      field('Notas', notes),
+      h('button', { class: 'primary', onclick: async () => {
+        await keep();
+        const rep = await busy('Analizando con las skills…', (log) => CH.analyze(cfg(), ch, { log }));
+        if (!rep) return; ch.report = rep; await save(); route();
+      } }, r ? '↻ Analizar otra vez' : '✦ Analizar con skills')),
+    r ? h('div', { class: 'card report' },
+      h('div', { class: 'score' }, h('b', {}, r.puntaje), h('span', {}, '/100')),
+      h('p', {}, r.resumen),
+      list('Fortalezas', r.fortalezas), list('Debilidades', r.debilidades), list('Patrones ganadores', r.patrones),
+      list('Ganchos listos para usar', r.ganchos), list('SEO y palabras clave', r.seo),
+      r.frecuencia ? h('p', {}, h('b', {}, 'Frecuencia: '), r.frecuencia) : null,
+      r.horario ? h('p', {}, h('b', {}, 'Mejor horario: '), r.horario) : null,
+      r.ideas.length ? h('div', {}, h('h4', {}, 'Próximos reels'), r.ideas.map((i) => h('div', { class: 'idea' },
+        h('b', {}, i.tema), i.gancho ? h('p', {}, `🪝 ${i.gancho}`) : null, i.por_que ? h('small', {}, i.por_que) : null,
+        h('button', { class: 'ghost small', onclick: () => { S.prefill = { topic: i.tema, source: `Gancho sugerido: ${i.gancho}\nPor qué funciona en ${ch.name}: ${i.por_que}` }; go('#/crear'); } }, '＋ Crear este reel')))) : null) : null,
+    h('button', { class: 'link danger', onclick: async () => {
+      if (!confirm('¿Quitar este canal y su análisis?')) return;
+      S.data.channels = S.data.channels.filter((c) => c.id !== ch.id); await save(); go('#/canales');
+    } }, 'Quitar canal'));
+}
+
 // ── settings ──
+const back = (to = '#/ajustes') => h('button', { class: 'back', onclick: () => go(to) }, '‹');
+const mask = (k) => (k ? `${k.slice(0, 4)}••••${k.slice(-4)}` : '');
+const copy = (text, label = 'Copiar') => h('button', { class: 'ghost small', onclick: async () => { await navigator.clipboard.writeText(text).catch(() => {}); toast('Copiado'); } }, label);
+const ext = (href, label) => h('a', { class: 'ext', href, target: '_blank', rel: 'noopener' }, label, ' ↗');
+const IMG = (n) => `${import.meta.env.BASE_URL}guide/${n}`;
+
+function useEngine(baseUrl, apiKey, extra = {}) {
+  S.data.settings = { ...S.data.settings, baseUrl, apiKey, model: 'auto', ...extra };
+  if (!('pc' in extra)) delete S.data.settings.pc;
+  return save();
+}
+
+async function testNow(out) {
+  const r = await busy('Probando el motor…', () => LLM.testEngine(cfg()));
+  if (r) { out.textContent = `✔ Responde en ${(r.ms / 1000).toFixed(1)} s: «${r.reply}»`; out.className = 'ok'; }
+  return r;
+}
+
 function settingsView() {
   const c = cfg();
-  const url = h('input', { value: c.baseUrl, placeholder: '192.168.1.50:31415  o  https://mi-servidor.com/v1', autocapitalize: 'none', inputmode: 'url' });
-  const key = h('input', { type: 'password', value: c.apiKey, placeholder: 'Clave de tu FreeLLMAPI', autocomplete: 'off' });
-  const model = h('input', { value: c.model, placeholder: 'auto  (o varios separados por coma)', autocapitalize: 'none' });
-  const timeout = h('input', { type: 'number', min: 30, max: 600, value: c.timeout });
+  const where = !c.baseUrl ? 'Sin conectar' : CL.isCloud(c.baseUrl) ? '☁ Mi servidor en la nube' : c.pc ? `💻 Mi PC (${c.pc.pc || c.pc.host})` : `✍ ${c.baseUrl}`;
+  const opt = (href, ic, title, sub, on) => h('button', { class: `opt ${on ? 'on' : ''}`, onclick: () => go(href) }, h('i', {}, ic), h('div', {}, h('b', {}, title), h('small', {}, sub)), h('span', {}, '›'));
   const handle = h('input', { value: c.handle, placeholder: '@tucanal', autocapitalize: 'none' });
   const closer = h('input', { value: c.closer });
   const niche = h('input', { value: c.niche });
   const lang = h('select', {}, [['es', 'Español'], ['en', 'English']].map(([v, l]) => h('option', { value: v, selected: c.lang === v }, l)));
+  const daily = h('input', { type: 'time', value: c.daily || '' });
   let power = c.power;
   const powers = h('div', { class: 'seg' }, Object.entries(LLM.POWERS).map(([id, x]) =>
     h('button', { class: id === power ? 'on' : '', onclick: (e) => { power = id; powers.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); S.data.settings = { ...S.data.settings, power }; save().then(() => toast(`Potencia ${x.label}`)); } }, x.label)));
   const out = h('p', { class: 'muted' });
-  const collect = () => ({
-    ...S.data.settings,
-    baseUrl: LLM.normalizeUrl(url.value), apiKey: key.value.trim(), model: model.value.trim() || 'auto', power,
-    timeout: Math.max(30, Math.min(600, Number(timeout.value) || 150)), handle: handle.value.trim(), closer: closer.value.trim() || LLM.DEFAULT_SETTINGS.closer,
-    niche: niche.value.trim() || LLM.DEFAULT_SETTINGS.niche, lang: lang.value,
-  });
   const store = async () => {
-    try { S.data.settings = collect(); } catch { return toast('La dirección del servidor no es válida.', 'err'); }
-    url.value = S.data.settings.baseUrl;
-    await save(); toast('Guardado');
+    S.data.settings = { ...S.data.settings, handle: handle.value.trim(), closer: closer.value.trim() || LLM.DEFAULT_SETTINGS.closer, niche: niche.value.trim() || LLM.DEFAULT_SETTINGS.niche, lang: lang.value, daily: daily.value };
+    await save();
+    const ok = await NT.setDaily(daily.value).catch(() => false);
+    toast(daily.value && native() && !ok ? 'Guardado. Activa las notificaciones para el aviso diario.' : 'Guardado');
   };
   return h('section', {}, h('h2', {}, 'Ajustes'),
-    h('div', { class: 'card' }, h('h3', {}, 'Motor · FreeLLMAPI'),
-      field('Dirección del servidor', url), field('Clave', key),
-      h('button', { class: 'link', onclick: () => { key.type = key.type === 'password' ? 'text' : 'password'; } }, 'Mostrar / ocultar clave'),
-      field('Modelos', model), field('Potencia', powers), field('Espera máxima por respuesta (s)', timeout),
-      h('div', { class: 'row' },
-        h('button', { class: 'ghost', onclick: async () => {
-          await store();
-          const r = await busy('Probando el motor…', () => LLM.testEngine(cfg()));
-          if (r) out.textContent = `✔ Responde en ${(r.ms / 1000).toFixed(1)} s: «${r.reply}»`;
-        } }, 'Probar conexión'),
+    h('div', { class: 'card' }, h('h3', {}, 'Conectar motor de IA'), h('p', { class: 'muted' }, `Ahora: ${where}`),
+      opt('#/ajustes/nube', '☁', 'Mi servidor (automático)', c.cloud ? `Creado con ${c.cloud.email}. Aliméntalo con tus claves gratis.` : 'Se crea con tu correo: dirección y clave propias.', CL.isCloud(c.baseUrl)),
+      opt('#/ajustes/pc', '💻', 'Mi PC con FreeLLMAPI', 'Escanea el QR de ReelForge en la PC o búscala en tu Wi-Fi.', !!c.pc),
+      opt('#/ajustes/manual', '✍', 'Dirección y clave a mano', 'Un FreeLLMAPI propio, un túnel o cualquier API compatible.', c.baseUrl && !c.pc && !CL.isCloud(c.baseUrl)),
+      opt('#/ajustes/guia', '📖', 'Guía con imágenes', 'Cómo obtener la clave y alimentar las API paso a paso.'),
+      c.baseUrl ? h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => testNow(out) }, 'Probar conexión'),
         h('button', { class: 'primary', onclick: async () => {
-          await store();
           const m = await busy('Buscando los modelos más fuertes…', async () => LLM.rankModels(await LLM.listModels(cfg())));
           if (!m) return;
           S.data.settings = { ...S.data.settings, model: m, power: 'maxima', timeout: 300 };
           await save(); toast('⚡ Máxima potencia activada'); route();
-        } }, '⚡ Máxima potencia')),
-      out),
+        } }, '⚡ Máxima potencia')) : null,
+      out, field('Potencia', powers)),
     h('div', { class: 'card' }, h('h3', {}, 'Canal'), field('Tu cuenta', handle), field('Texto del botón final', closer), field('Nicho', niche), field('Idioma', lang)),
+    h('div', { class: 'card' }, h('h3', {}, 'Notificaciones'), field('Aviso diario para publicar (opcional)', daily),
+      h('p', { class: 'fine' }, 'Además, cada reel programado en «Publicar» te avisa a su hora.')),
     h('button', { class: 'primary big', onclick: store }, 'Guardar'),
-    h('details', { class: 'card help' }, h('summary', {}, '¿Cómo conecto mi FreeLLMAPI?'),
-      h('ol', {},
-        h('li', {}, 'Cada cuenta usa su propio servidor FreeLLMAPI con sus propias claves de proveedores (Groq, Gemini, Cerebras…), que se agregan en el panel de FreeLLMAPI.'),
-        h('li', {}, 'Si FreeLLMAPI corre en tu PC, el teléfono debe poder llegar a él: en la misma red Wi-Fi usa la IP del PC (ej. 192.168.1.50:31415) con el servidor escuchando en la red, o publícalo con un túnel HTTPS (Cloudflare Tunnel, Tailscale).'),
-        h('li', {}, 'También puedes instalar FreeLLMAPI en un servidor propio y poner aquí su dirección https.'),
-        h('li', {}, 'Copia la clave de acceso de FreeLLMAPI en «Clave». Se guarda cifrada sólo en este teléfono.'))),
     h('div', { class: 'card' }, h('h3', {}, `Cuenta · ${S.session.id}`),
       h('div', { class: 'row' },
         h('button', { class: 'ghost', onclick: async () => { await ST.logout(); S.session = null; S.data = null; go('#/'); route(); } }, 'Cerrar sesión'),
         h('button', { class: 'ghost danger', onclick: async () => {
-          if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos de este teléfono? No se puede deshacer.')) return;
+          if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.0 · código abierto'));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.1 · código abierto'));
+}
+
+// ☁ Personal cloud server: created from the email, fed with the user's free provider keys.
+function cloudView() {
+  const c = cfg();
+  const box = h('div', {});
+  const out = h('p', { class: 'muted' });
+  if (!c.cloud) {
+    const email = h('input', { type: 'email', value: isEmail(S.session.id) ? S.session.id : '', placeholder: 'Tu correo', autocapitalize: 'none' });
+    const pw = h('input', { type: 'password', placeholder: 'Tu contraseña de ReelForge' });
+    return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Mi servidor')),
+      h('div', { class: 'card' }, h('p', {}, 'Tu servidor personal se genera con tu correo: una dirección y una clave sólo tuyas, que funcionan con Wi-Fi o datos, sin dejar la PC encendida.'),
+        email, pw, h('button', { class: 'primary big', onclick: async () => {
+          if (!isEmail(email.value)) return toast('Escribe un correo válido.', 'err');
+          if (pw.value.length < 8) return toast('La contraseña tiene al menos 8 caracteres.', 'err');
+          if (await linkCloud(email.value.trim().toLowerCase(), pw.value)) route();
+        } }, 'Crear mi servidor')));
+  }
+  const cl = c.cloud;
+  const paint = async () => {
+    box.replaceChildren(h('p', { class: 'muted' }, 'Leyendo tus proveedores…'));
+    let list;
+    try { list = await CL.providers(cl); } catch (e) { box.replaceChildren(h('p', { class: 'note warn' }, e.message)); return; }
+    const fed = list.filter((x) => x.set).length;
+    if (fed !== (cl.fed || 0)) { cl.fed = fed; S.data.settings.cloud = { ...cl }; save(); }
+    box.replaceChildren(
+      h('p', { class: fed ? 'ok' : 'note warn' }, fed ? `✔ ${fed} proveedor${fed > 1 ? 'es' : ''} conectado${fed > 1 ? 's' : ''}. Tu servidor salta al siguiente si uno se agota.` : 'Tu servidor aún no tiene claves. Agrega al menos una (Google AI Studio o Groq son las más fáciles y gratis).'),
+      ...list.map((x) => {
+        const key = h('input', { type: 'password', placeholder: `Pega tu clave de ${x.label}`, autocomplete: 'off' });
+        return h('div', { class: `prov ${x.set ? 'set' : ''}` },
+          h('div', { class: 'ph' }, h('b', {}, x.label), x.set ? h('span', { class: 'badge ok' }, x.masked) : ext(x.keyUrl, 'Obtener clave')),
+          x.set ? h('button', { class: 'link danger', onclick: async () => { if (await busy('Quitando…', () => CL.removeProvider(cl, x.id))) paint(); } }, 'Quitar')
+            : h('div', { class: 'row' }, key, h('button', { class: 'primary small', onclick: async () => {
+              if (key.value.trim().length < 10) return toast('Pega la clave completa.', 'err');
+              const r = await busy(`Comprobando la clave de ${x.label}…`, () => CL.setProvider(cl, x.id, key.value.trim()));
+              if (r) { toast(`✔ ${x.label} conectado`); paint(); }
+            } }, 'Guardar')));
+      }));
+  };
+  paint();
+  const using = cfg().baseUrl === cl.baseUrl;
+  return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Mi servidor')),
+    h('div', { class: 'card' }, h('h3', {}, 'Tu dirección y tu clave'),
+      h('p', { class: 'fine' }, `Generadas para ${cl.email}. Sirven en esta app y en cualquier programa compatible con OpenAI.`),
+      h('div', { class: 'kv' }, h('span', {}, 'Dirección'), h('code', {}, cl.baseUrl), copy(cl.baseUrl)),
+      h('div', { class: 'kv' }, h('span', {}, 'Clave'), h('code', {}, mask(cl.apiKey)), copy(cl.apiKey)),
+      using ? h('p', { class: 'ok' }, '✔ Es tu motor actual.') : h('button', { class: 'primary', onclick: async () => { await useEngine(cl.baseUrl, cl.apiKey); toast('Motor: Mi servidor'); route(); } }, 'Usar como motor'),
+      using ? h('button', { class: 'ghost small', onclick: () => testNow(out) }, 'Probar') : null, out),
+    h('div', { class: 'card' }, h('h3', {}, 'Alimentar mi servidor'),
+      h('p', { class: 'fine' }, 'Cada proveedor da una clave gratis. Toca «Obtener clave», inicia sesión, crea la clave, cópiala y pégala aquí. Se comprueba antes de guardarse y se guarda cifrada.'),
+      box),
+    h('details', { class: 'card help' }, h('summary', {}, '¿Cómo saco cada clave?'), providerSteps()));
+}
+
+const PROVIDER_STEPS = [
+  ['Google AI Studio (Gemini)', 'https://aistudio.google.com/apikey', 'Entra con tu cuenta de Google › «Create API key» › elige o crea un proyecto › copia la clave (empieza con AIza).'],
+  ['Groq', 'https://console.groq.com/keys', 'Crea tu cuenta › «Create API Key» › ponle un nombre › copia la clave (empieza con gsk_). Sólo se muestra una vez.'],
+  ['Cerebras', 'https://cloud.cerebras.ai/platform', 'Crea tu cuenta › menú «API Keys» › «Generate API Key» › copia (empieza con csk-).'],
+  ['Mistral', 'https://console.mistral.ai/api-keys', 'Crea tu cuenta › elige el plan gratis «Experiment» › «Create new key» › copia.'],
+  ['OpenRouter', 'https://openrouter.ai/settings/keys', 'Crea tu cuenta › «Create Key» › copia (empieza con sk-or-). Usa los modelos «:free».'],
+  ['NVIDIA NIM', 'https://build.nvidia.com/settings/api-keys', 'Crea tu cuenta de NVIDIA › «Generate API Key» › copia (empieza con nvapi-).'],
+];
+const providerSteps = () => h('ol', { class: 'steps' }, PROVIDER_STEPS.map(([n, url, t]) => h('li', {}, h('b', {}, n), ' — ', t, ' ', ext(url, 'Abrir'))));
+
+// 💻 Pair with the FreeLLMAPI on the PC through ReelForge desktop's relay.
+function pcView() {
+  const c = cfg();
+  const host = h('input', { placeholder: '192.168.1.50', inputmode: 'decimal', autocapitalize: 'none', value: c.pc?.host?.replace(/:31416$/, '') || '' });
+  const code = h('input', { placeholder: '6 dígitos', inputmode: 'numeric', maxlength: 6, class: 'code' });
+  const cam = h('div', { class: 'qrbox' });
+  const found = h('p', { class: 'muted' });
+  const out = h('p', { class: 'muted' });
+  let stopCam = null;
+  const doPair = async (hosts, pin) => {
+    const r = await busy('Conectando con tu PC…', () => PR.pair(hosts, pin));
+    if (!r) return;
+    await useEngine(r.baseUrl, r.apiKey, { pc: { host: hosts.find((x) => r.baseUrl.includes(x)) || hosts[0], pc: r.pc, at: Date.now() } });
+    toast(`✔ Conectado a ${r.pc || 'tu PC'}`);
+    route();
+  };
+  const httpsWeb = !native() && location.protocol === 'https:';
+  return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Mi PC')),
+    c.pc ? h('div', { class: 'card' }, h('p', { class: 'ok' }, `✔ Conectado a ${c.pc.pc || c.pc.host}`), h('p', { class: 'fine' }, `Dirección ${c.baseUrl} · clave ${mask(c.apiKey)}`),
+      h('button', { class: 'ghost small', onclick: () => testNow(out) }, 'Probar'), out) : null,
+    httpsWeb ? h('div', { class: 'note warn' }, 'Desde la página web (https) el navegador no deja hablar con la PC por la red local. Usa la app de Android, o «Mi servidor» en la nube.') : null,
+    h('div', { class: 'card' }, h('h3', {}, '1 · En la PC'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Abre ReelForge en la PC › Configuración › IA generativa. Si FreeLLMAPI no está encendido, toca «Encender».'),
+        h('li', {}, 'Toca «📱 Conectar celular». Aparece un código QR, un código de 6 dígitos y la dirección.'),
+        h('li', {}, 'Si Windows pregunta por el firewall, permite el acceso en redes privadas.'),
+        h('li', {}, 'El celular y la PC deben estar en la misma Wi-Fi.'))),
+    h('div', { class: 'card' }, h('h3', {}, '2 · En el celular'),
+      h('button', { class: 'primary big', onclick: async () => {
+        stopCam?.();
+        stopCam = await scanQr(cam, {
+          onText: (t) => { const q = PR.parsePairQr(t); if (!q) return toast('Ese QR no es de ReelForge. Usa el que muestra «Conectar celular».', 'err'); doPair(q.hosts, q.code); },
+          onError: (m) => toast(m, 'err'),
+        });
+      } }, '📷 Escanear el QR de la PC'),
+      cam,
+      h('p', { class: 'center muted' }, '— o —'),
+      h('button', { class: 'ghost', onclick: async () => {
+        const r = await busy('Buscando tu PC en el Wi-Fi…', (log) => PR.scanWifi({ onProgress: (x) => log(`${Math.round(x * 100)} %`) }));
+        if (r) { host.value = r.host.replace(/:31416$/, ''); found.textContent = `✔ Encontré ${r.pc || 'tu PC'} en ${r.host}. Escribe el código de 6 dígitos.`; code.focus(); }
+        else if (r === null) found.textContent = 'No la encontré. Revisa que ReelForge en la PC tenga «Conectar celular» abierto y que estén en la misma Wi-Fi, o escribe la dirección.';
+      } }, '📡 Buscar mi PC en el Wi-Fi'),
+      found,
+      field('Dirección de la PC', host), field('Código', code),
+      h('button', { class: 'primary', onclick: () => {
+        const hh = PR.hostOf(host.value), pin = code.value.replace(/\D/g, '');
+        if (!hh) return toast('Escribe la dirección que muestra la PC.', 'err');
+        if (pin.length !== 6) return toast('El código tiene 6 dígitos.', 'err');
+        doPair([hh], pin);
+      } }, 'Conectar')),
+    h('p', { class: 'fine' }, 'Fuera de casa la PC no se alcanza: para eso usa «Mi servidor» en la nube, o un túnel (ver la guía).'));
+}
+
+function manualView() {
+  const c = cfg();
+  const url = h('input', { value: c.baseUrl, placeholder: '192.168.1.50:31415  o  https://mi-servidor.com/v1', autocapitalize: 'none', inputmode: 'url' });
+  const key = h('input', { type: 'password', value: c.apiKey, placeholder: 'Clave (freellmapi-… o la de tu API)', autocomplete: 'off' });
+  const model = h('input', { value: c.model, placeholder: 'auto  (o varios separados por coma)', autocapitalize: 'none' });
+  const timeout = h('input', { type: 'number', min: 30, max: 600, value: c.timeout });
+  const out = h('p', { class: 'muted' });
+  const store = async () => {
+    let baseUrl;
+    try { baseUrl = LLM.normalizeUrl(url.value); } catch { toast('La dirección del servidor no es válida.', 'err'); return false; }
+    S.data.settings = { ...S.data.settings, baseUrl, apiKey: key.value.trim(), model: model.value.trim() || 'auto', timeout: Math.max(30, Math.min(600, Number(timeout.value) || 150)) };
+    delete S.data.settings.pc;
+    url.value = baseUrl; await save(); toast('Guardado'); return true;
+  };
+  return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'A mano')),
+    h('div', { class: 'card' },
+      field('Dirección del servidor', url), field('Clave', key),
+      h('button', { class: 'link', onclick: () => { key.type = key.type === 'password' ? 'text' : 'password'; } }, 'Mostrar / ocultar clave'),
+      field('Modelos', model), field('Espera máxima por respuesta (s)', timeout),
+      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: async () => { if (await store()) testNow(out); } }, 'Probar conexión'), h('button', { class: 'primary', onclick: store }, 'Guardar')),
+      out),
+    h('p', { class: 'fine' }, '¿No sabes qué poner? Abre la ', h('a', { href: '#/ajustes/guia' }, 'guía con imágenes'), '.'));
+}
+
+function guideView() {
+  const fig = (src, cap) => h('figure', {}, h('img', { src: IMG(src), alt: cap, loading: 'lazy' }), h('figcaption', {}, cap));
+  return h('section', { class: 'guide' }, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Guía de conexión')),
+    h('div', { class: 'card' }, h('h3', {}, 'Elige un camino'),
+      h('ul', {},
+        h('li', {}, h('b', {}, '☁ Mi servidor: '), 'lo más fácil. Ya se creó con tu correo; sólo pégale una o más claves gratis. Funciona en cualquier lugar.'),
+        h('li', {}, h('b', {}, '💻 Mi PC: '), 'usa el FreeLLMAPI de tu computadora (con todas sus claves). Funciona en la misma Wi-Fi.'),
+        h('li', {}, h('b', {}, '✍ A mano: '), 'para un FreeLLMAPI en un servidor propio o publicado con un túnel.'))),
+    h('details', { class: 'card help', open: true }, h('summary', {}, '☁ Alimentar Mi servidor'),
+      h('p', {}, 'En Ajustes › Mi servidor verás tu dirección, tu clave y la lista de proveedores. Para cada uno: «Obtener clave» › crea la clave › cópiala › pégala › «Guardar». La app la comprueba al momento.'),
+      fig('rf-servidor.webp', 'Mi servidor: (1) tu dirección y tu clave, generadas con tu correo; (2) «Obtener clave» abre la página del proveedor; (3) pega la clave y toca «Guardar».'),
+      providerSteps(),
+      h('button', { class: 'primary', onclick: () => go('#/ajustes/nube') }, 'Ir a Mi servidor')),
+    h('details', { class: 'card help' }, h('summary', {}, '💻 FreeLLMAPI en la PC: obtener la clave'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Instala ReelForge para Windows y abre Configuración › IA generativa. Toca «Encender» y luego «Abrir panel»: se abre el panel de FreeLLMAPI en http://127.0.0.1:31415.'),
+        h('li', {}, 'En el panel, entra a «Claves» y toca «Añadir clave».')),
+      fig('fl-claves.webp', 'Panel de FreeLLMAPI › Claves: (1) «Añadir clave». Abajo, «Añadir más proveedores» muestra todos los disponibles.'),
+      h('ol', { class: 'steps', start: 3 }, h('li', {}, 'Elige la plataforma (Google, Groq, Cerebras…), pega la clave de ese proveedor y toca «Añadir clave». Repite con cada proveedor: entre más, más fuerte y estable.')),
+      fig('fl-anadir.webp', 'Añadir clave: (1) plataforma, (2) clave API del proveedor, (3) guardar.'),
+      h('ol', { class: 'steps', start: 4 }, h('li', {}, 'Abre la pestaña «Clave unificada»: ahí está la clave de tu FreeLLMAPI (empieza con freellmapi-) y la URL base. Esa es la que usa el teléfono.')),
+      fig('fl-clave-unificada.webp', 'Clave unificada: (1) pestaña, (2) copiar la clave, (3) URL base del servidor.'),
+      h('ol', { class: 'steps', start: 5 }, h('li', {}, 'No tienes que copiarla a mano: en ReelForge de la PC toca «📱 Conectar celular» y en el teléfono «Mi PC › Escanear QR». La app recibe la dirección y la clave sola.')),
+      fig('rf-conectar-pc.webp', 'ReelForge en la PC › «📱 Conectar celular»: (1) QR para escanear, (2) código de 6 dígitos, (3) dirección en tu Wi-Fi.'),
+      h('button', { class: 'primary', onclick: () => go('#/ajustes/pc') }, 'Conectar con mi PC')),
+    h('details', { class: 'card help' }, h('summary', {}, '🌐 Usar la PC fuera de casa (túnel)'),
+      h('p', {}, 'FreeLLMAPI escucha sólo en la PC. Para llegar desde datos móviles, publícalo con un túnel HTTPS:'),
+      h('pre', {}, 'cloudflared tunnel --url http://127.0.0.1:31415'),
+      h('p', {}, 'Copia la dirección https://….trycloudflare.com que aparece y ponla en «A mano» con tu clave freellmapi-. También sirve Tailscale (la IP 100.x de tu PC). Cuida esa dirección: quien tenga la clave puede usar tu servidor.'),
+      ext('https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/', 'Instrucciones de Cloudflare Tunnel')));
 }
 
 if ('serviceWorker' in navigator && !native() && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});

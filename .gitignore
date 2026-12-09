@@ -8,3 +8,6 @@ android/build/
 keystore.properties
 .env
 release/
+cloud/node_modules/
+cloud/.wrangler/
+.dev.vars

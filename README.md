@@ -12,6 +12,11 @@ Es la versión móvil de [ReelForge](https://github.com/humanx123/reelforge).
 3. **Voz**: grabas tu voz con un teleprompter. Las escenas y los subtítulos siguen el ritmo de tu grabación.
 4. **Video**: exporta un MP4 vertical de 1080×1920 a 30 fps, con tu voz y una música ambiental original. Lo guarda o lo comparte directo a YouTube, Instagram, TikTok o Facebook.
 5. **Publicar**: genera título, descripción, hashtags y un comentario fijado, con un texto distinto para cada red.
+   - **Programación**: elige fecha, hora y redes; el teléfono te avisa con una notificación cuando toca publicar. Además hay un recordatorio diario opcional.
+6. **Producción**: todos tus reels con su descripción y estado (**borrador, listo, programado, publicado**), con filtros. Abajo se listan los videos guardados en el teléfono.
+7. **Canales**: agrega tu canal de YouTube (o pega títulos y vistas de cualquier red). La IA lo analiza con las skills: puntaje, fortalezas, debilidades, patrones ganadores, SEO, horario y frecuencia, e ideas concretas de reels que se crean con un toque.
+
+**Todo se guarda en el celular**: proyectos, voz, fotos y videos. Puedes abrir un archivo del teléfono como fuente del guion y poner una foto de tu galería de fondo en cada escena.
 
 Elige entre cinco estilos de color y tres niveles de potencia:
 - **Rápida**: sin revisión.
@@ -30,19 +35,16 @@ Cada una se puede activar o desactivar en la pestaña **Skills**:
 | Escenas | Escenas animadas (FreeLLMAPI) |
 | Publicar | Publicar en redes, SEO para Shorts, Hashtags precisos, Comunidad y comentarios |
 
-## Cuentas: cada usuario con su motor
-- Cada persona crea su cuenta en el teléfono y pone **su propia dirección (IP o dominio) y su clave de FreeLLMAPI**.
-- Las claves de los proveedores (Groq, Gemini, Cerebras…) se agregan en el panel de su FreeLLMAPI.
-- Los datos de cada cuenta se cifran con AES-256-GCM. La llave se deriva de su contraseña (PBKDF2, 310 000 iteraciones).
-- No hay servidor de ReelForge: nada sale del teléfono salvo las consultas a tu propio FreeLLMAPI.
+## Cuentas: cada usuario con su propio servidor
+- Al registrarte con tu **correo**, la app crea automáticamente **tu servidor personal** compatible con OpenAI: una dirección (`https://reelforge-cloud.mdatosinfo.workers.dev/v1`) y una clave `rfk_…` única para ti.
+- En **Ajustes › Mi servidor** lo alimentas con las claves gratis de los proveedores (Groq, Google AI Studio, Cerebras, OpenRouter…): cada uno tiene su botón «Obtener clave» y una guía con imágenes. Cada clave se comprueba antes de guardarse y se guarda cifrada.
+- La dirección y la clave sirven también en cualquier otro programa compatible con OpenAI.
+- Los datos del teléfono se cifran con AES-256-GCM. La llave se deriva de tu contraseña (PBKDF2, 310 000 iteraciones).
 
-### Conectar FreeLLMAPI
-- **En tu PC, misma Wi-Fi**:
-  1. Pon FreeLLMAPI a escuchar en la red.
-  2. Escribe la IP del PC en la app, por ejemplo `192.168.1.50:31415`. Sin puerto se usa el 31415.
-- **Desde cualquier lugar**: publícalo con un túnel HTTPS (Cloudflare Tunnel o Tailscale Funnel) o instálalo en un servidor propio, y escribe `https://tu-dominio/v1`.
-- La app de Android habla con el servidor por la capa HTTP nativa, así que no hace falta configurar CORS.
-- En iPhone (PWA en Safari) el servidor debe permitir CORS desde `https://humanx123.github.io`.
+### Otras formas de conectar el motor
+- **Con tu PC (FreeLLMAPI de ReelForge escritorio)**: en el escritorio abre **📱 Conectar celular**. En la app ve a **Ajustes › Conectar con mi PC** y escanea el QR, busca por Wi-Fi o escribe la dirección y el código de 6 dígitos. La app recibe sola la dirección y la clave.
+- **Manual**: escribe la dirección y la clave de cualquier FreeLLMAPI, por ejemplo uno publicado con un túnel HTTPS (`cloudflared tunnel --url http://127.0.0.1:31415`).
+- La app de Android habla por la capa HTTP nativa, así que no hace falta configurar CORS. En iPhone (PWA) el servidor debe permitir CORS desde `https://humanx123.github.io`.
 
 ## Descargar
 - **Android**: descarga el APK de [Releases](https://github.com/humanx123/reelforge-mobile/releases) y ábrelo. Android te pedirá permitir apps de esta fuente.
@@ -58,6 +60,7 @@ npm run dev        # http://localhost:5173 (con proxy /v1 → FreeLLMAPI local)
 npm test
 npm run build      # web estática en dist/
 npm run android    # build + sincronizar el proyecto Android
+cd cloud && npx wrangler deploy   # servidor personal (Cloudflare Worker + KV)
 cd android && ./gradlew assembleRelease
 ```
 - La firma del APK se lee de `~/.reelforge-mobile/keystore.properties`, o de la ruta que indique `RF_KEYSTORE_PROPS`. Nunca se guarda en el repositorio.

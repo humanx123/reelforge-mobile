@@ -1,0 +1,8 @@
+name = "reelforge-cloud"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "USERS"
+id = "9d1b27fe3c63498fb1777af43882cd32"

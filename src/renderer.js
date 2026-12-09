@@ -366,6 +366,20 @@ export function drawFrame(ctx, proj, t, opts = {}) {
   const end = times[idx + 1]?.start ?? times[idx].end + 1.6;
   const lt = Math.max(0, t - start);
   const dur = end - start;
+  // A photo from the phone behind the scene: slow zoom (Ken Burns) under a dark veil so text stays legible.
+  const img = opts.images?.[idx];
+  if (img) {
+    const z = 1.06 + 0.08 * clamp(lt / Math.max(1, dur));
+    const r = Math.max(W / img.width, H / img.height) * z;
+    const iw = img.width * r, ih = img.height * r;
+    ctx.save();
+    ctx.globalAlpha = 0.62 * clamp(lt / 0.35) * (idx < times.length - 1 ? clamp((end - t) / 0.22) : 1);
+    ctx.drawImage(img, (W - iw) / 2, (H - ih) / 2 - 40 * clamp(lt / Math.max(1, dur)), iw, ih);
+    ctx.restore();
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgba(0,0,0,.55)'); g.addColorStop(0.45, 'rgba(0,0,0,.25)'); g.addColorStop(1, 'rgba(0,0,0,.75)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
   // Scenes fade out quickly before the next one comes in.
   const out = idx < times.length - 1 ? clamp((end - t) / 0.22) : 1;
   ctx.save();

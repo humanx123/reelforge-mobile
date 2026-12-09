@@ -45,7 +45,7 @@ async function open(key, box) {
   return JSON.parse(dec.decode(plain));
 }
 
-export const cleanName = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32);
+export const cleanName = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9._@+-]/g, '').slice(0, 64);
 
 export async function listUsers() {
   return Object.keys((await get('users')) || {});
@@ -53,7 +53,7 @@ export async function listUsers() {
 
 export async function register(name, password) {
   const id = cleanName(name);
-  if (id.length < 3) throw new Error('El usuario necesita al menos 3 letras o números.');
+  if (!/^[^@]{1,64}@[^@]+\.[a-z]{2,}$/.test(id)) throw new Error('Escribe un correo válido: con él se crea tu servidor personal.');
   if (String(password).length < 8) throw new Error('La contraseña necesita al menos 8 caracteres.');
   const users = (await get('users')) || {};
   if (users[id]) throw new Error('Ese usuario ya existe en este teléfono.');
@@ -69,7 +69,7 @@ export async function register(name, password) {
 export async function login(name, password) {
   const id = cleanName(name);
   const u = ((await get('users')) || {})[id];
-  if (!u) throw new Error('No hay una cuenta con ese usuario en este teléfono.');
+  if (!u) throw new Error('No hay una cuenta con ese correo en este teléfono.');
   const key = await deriveKey(password, unb64(u.salt));
   try { await open(key, u.check); } catch { throw new Error('Contraseña incorrecta.'); }
   await put('session', { id, key });
@@ -90,7 +90,11 @@ export async function saveData(s, data) {
 export async function deleteAccount(s) {
   const users = (await get('users')) || {};
   const data = await loadData(s).catch(() => ({ projects: [] }));
-  for (const p of data.projects || []) await del(`u:${s.id}:voice:${p.id}`);
+  for (const p of data.projects || []) {
+    await del(`u:${s.id}:voice:${p.id}`);
+    await del(`u:${s.id}:video:${p.id}`);
+    for (const sc of p.board || []) if (sc.img) await del(`u:${s.id}:img:${sc.img}`);
+  }
   delete users[s.id];
   await put('users', users);
   await del(`u:${s.id}:data`);
@@ -101,3 +105,12 @@ export async function deleteAccount(s) {
 export const saveVoice = (s, pid, blob) => put(`u:${s.id}:voice:${pid}`, blob);
 export const loadVoice = (s, pid) => get(`u:${s.id}:voice:${pid}`);
 export const deleteVoice = (s, pid) => del(`u:${s.id}:voice:${pid}`);
+
+// Photos picked from the phone for scenes. Kept on the device only, keyed by account.
+export const saveImage = (s, id, blob) => put(`u:${s.id}:img:${id}`, blob);
+export const loadImage = (s, id) => get(`u:${s.id}:img:${id}`);
+export const deleteImage = (s, id) => del(`u:${s.id}:img:${id}`);
+// Exported videos in the web version (Android saves them as files in Documents/ReelForge).
+export const saveVideo = (s, pid, blob) => put(`u:${s.id}:video:${pid}`, blob);
+export const loadVideo = (s, pid) => get(`u:${s.id}:video:${pid}`);
+export const deleteVideo = (s, pid) => del(`u:${s.id}:video:${pid}`);

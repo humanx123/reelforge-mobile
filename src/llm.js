@@ -67,7 +67,13 @@ export async function complete(cfg, prompt, { signal, log = () => {}, temperatur
       });
       const text = await r.text();
       if (r.status === 401 || r.status === 403) throw Object.assign(new Error('La clave de FreeLLMAPI no es válida. Revísala en Ajustes › Motor.'), { fatal: true });
-      if (!r.ok) { last = new Error(`${model}: ${r.status}`); if (r.status >= 500 || r.status === 429) continue; throw new Error(`El servidor respondió ${r.status}: ${text.slice(0, 160)}`); }
+      if (!r.ok) {
+        last = new Error(`${model}: ${r.status}`);
+        if (r.status >= 500 || r.status === 429) continue;
+        let msg = text.slice(0, 160);
+        try { const j = JSON.parse(text); msg = j.error?.message || j.error || msg; } catch {}
+        throw Object.assign(new Error(r.status === 424 ? msg : `El servidor respondió ${r.status}: ${msg}`), { fatal: true });
+      }
       const out = JSON.parse(text)?.choices?.[0]?.message?.content;
       if (!out || !String(out).trim()) { last = new Error(`${model}: respuesta vacía`); continue; }
       return String(out);

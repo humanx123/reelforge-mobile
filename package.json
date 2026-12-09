@@ -1,6 +1,6 @@
 {
   "name": "reelforge-mobile",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "ReelForge Móvil: crea Shorts y Reels animados desde el celular con FreeLLMAPI como motor.",
   "type": "module",
@@ -17,7 +17,9 @@
     "@capacitor/android": "^7.6.11",
     "@capacitor/core": "^7.6.11",
     "@capacitor/filesystem": "^7.1.9",
+    "@capacitor/local-notifications": "^7.0.7",
     "@capacitor/share": "^7.0.4",
+    "jsqr": "^1.4.0",
     "mp4-muxer": "^5.2.2"
   },
   "devDependencies": {
