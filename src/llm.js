@@ -1,0 +1,121 @@
+// FreeLLMAPI (or any OpenAI-compatible server) as the engine. Each account brings its own address and key.
+// In the Android app requests go through the native HTTP layer (CapacitorHttp), so the server needs no CORS.
+export const POWERS = {
+  rapida: { label: 'Rápida', reviews: 0, hooks: 1 },
+  alta: { label: 'Alta', reviews: 1, hooks: 3 },
+  maxima: { label: 'Máxima', reviews: 2, hooks: 5 },
+};
+
+export const DEFAULT_SETTINGS = {
+  baseUrl: '',
+  apiKey: '',
+  model: 'auto',
+  power: 'alta',
+  handle: '',
+  closer: 'Suscríbete para más ciencia viral',
+  niche: 'divulgación científica',
+  lang: 'es',
+  theme: 'brasa',
+  duration: 35,
+  timeout: 150,
+  skills: null, // null = every skill on
+};
+
+export function normalizeUrl(u) {
+  let s = String(u || '').trim().replace(/\/+$/, '');
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
+  const url = new URL(s);
+  if (!url.port && url.protocol === 'http:' && !/\/v1$/.test(url.pathname)) url.port = '31415';
+  if (!/\/v1$/.test(url.pathname)) url.pathname = `${url.pathname.replace(/\/$/, '')}/v1`;
+  return url.toString().replace(/\/$/, '');
+}
+
+export const modelChain = (m) => {
+  const list = String(m || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return list.length ? list : ['auto'];
+};
+
+const headers = (cfg) => ({ 'Content-Type': 'application/json', ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}) });
+
+function withTimeout(ms, outer) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(new Error('tiempo agotado')), ms);
+  outer?.addEventListener('abort', () => c.abort(outer.reason), { once: true });
+  return { signal: c.signal, done: () => clearTimeout(t) };
+}
+
+const WAITS = [4000, 10000, 20000];
+
+export async function complete(cfg, prompt, { signal, log = () => {}, temperature = 0.8 } = {}) {
+  if (!cfg.baseUrl) throw new Error('Configura tu servidor FreeLLMAPI en Ajustes › Motor.');
+  const models = modelChain(cfg.model);
+  let last;
+  for (let attempt = 0; attempt <= WAITS.length; attempt++) {
+    if (attempt) {
+      log(`El servidor está saturado (${last.message}). Reintento ${attempt}/${WAITS.length}…`);
+      await new Promise((r) => setTimeout(r, WAITS[attempt - 1]));
+      if (signal?.aborted) throw signal.reason || new Error('cancelado');
+    }
+    const model = models[attempt % models.length];
+    log(`Pensando con ${model}…`);
+    const tm = withTimeout((cfg.timeout || 150) * 1000, signal);
+    try {
+      const r = await fetch(`${cfg.baseUrl}/chat/completions`, {
+        method: 'POST', headers: headers(cfg), signal: tm.signal,
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature }),
+      });
+      const text = await r.text();
+      if (r.status === 401 || r.status === 403) throw Object.assign(new Error('La clave de FreeLLMAPI no es válida. Revísala en Ajustes › Motor.'), { fatal: true });
+      if (!r.ok) { last = new Error(`${model}: ${r.status}`); if (r.status >= 500 || r.status === 429) continue; throw new Error(`El servidor respondió ${r.status}: ${text.slice(0, 160)}`); }
+      const out = JSON.parse(text)?.choices?.[0]?.message?.content;
+      if (!out || !String(out).trim()) { last = new Error(`${model}: respuesta vacía`); continue; }
+      return String(out);
+    } catch (e) {
+      if (e.fatal || signal?.aborted) throw e;
+      last = new Error(e.message === 'tiempo agotado' ? `${model}: sin respuesta a tiempo` : `${model}: ${e.message}`);
+    } finally { tm.done(); }
+  }
+  throw new Error(`FreeLLMAPI no pudo responder (${last?.message}). Comprueba la dirección, que el servidor esté encendido y que tenga claves de proveedores.`);
+}
+
+export function parseJson(text) {
+  const s = String(text).replace(/```(?:json)?/gi, '');
+  const a = s.indexOf('{');
+  const b = s.lastIndexOf('}');
+  if (a < 0 || b < a) throw new Error('sin JSON');
+  return JSON.parse(s.slice(a, b + 1));
+}
+
+export async function askJson(cfg, prompt, opts = {}) {
+  const first = await complete(cfg, prompt, opts);
+  try { return parseJson(first); } catch {
+    const again = await complete(cfg, `${prompt}\n\nIMPORTANTE: responde únicamente con el objeto JSON, sin texto antes ni después.`, opts);
+    try { return parseJson(again); } catch { throw new Error('El modelo no devolvió JSON válido. Prueba otra vez o sube la potencia.'); }
+  }
+}
+
+export async function listModels(cfg) {
+  const tm = withTimeout(12000);
+  try {
+    const r = await fetch(`${cfg.baseUrl}/models`, { headers: headers(cfg), signal: tm.signal });
+    if (r.status === 401 || r.status === 403) throw new Error('La clave no es válida.');
+    if (!r.ok) throw new Error(`El servidor respondió ${r.status}.`);
+    return ((await r.json()).data || []).filter((m) => m.id);
+  } finally { tm.done(); }
+}
+
+// The strongest models the server has available, best first, ending in "auto" as the safety net.
+const RANK = [/fable|opus/i, /nemotron.*ultra|deepseek.*(v4|r2)|kimi.*k[23]|qwen3.*(235|480)|gpt-?5|gemini.*(pro|3)/i, /sonnet|mistral.*large|llama.*(4|3\.3.*70)|glm.*4\.[5-9]|gpt-oss-120/i];
+export function rankModels(list, max = 4) {
+  const score = (id) => { if (/flash|mini|lite|nano|small|tiny|\b[0-9]b\b/i.test(id)) return 9; const i = RANK.findIndex((re) => re.test(id)); return i < 0 ? 9 : i; };
+  const best = list.filter((m) => m.available !== false && m.id !== 'auto').map((m) => m.id)
+    .filter((id) => score(id) < 9).sort((a, b) => score(a) - score(b)).slice(0, max);
+  return [...best, 'auto'].join(', ');
+}
+
+export async function testEngine(cfg) {
+  const t0 = performance.now();
+  const out = await complete({ ...cfg, timeout: Math.min(cfg.timeout || 60, 60) }, 'Responde solo: OK', { temperature: 0 });
+  return { ms: Math.round(performance.now() - t0), reply: out.trim().slice(0, 40) };
+}

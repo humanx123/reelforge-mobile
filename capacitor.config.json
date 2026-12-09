@@ -1,0 +1,8 @@
+{
+  "appId": "io.github.humanx123.reelforge",
+  "appName": "ReelForge",
+  "webDir": "dist",
+  "server": { "androidScheme": "https", "cleartext": true },
+  "android": { "allowMixedContent": true, "backgroundColor": "#0b0709" },
+  "plugins": { "CapacitorHttp": { "enabled": true } }
+}
