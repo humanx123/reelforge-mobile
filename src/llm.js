@@ -1,6 +1,7 @@
 // FreeLLMAPI (or any OpenAI-compatible server) as the engine. Each account brings its own address and key.
 // In the Android app requests go through the native HTTP layer (CapacitorHttp), so the server needs no CORS.
-import { candidates, lan, blocked, lanDenied } from './net.js';
+import { candidates, lan, blocked, lanDenied, space } from './net.js';
+import { DIRECT, directOf, askDirect } from './direct.js';
 
 export const POWERS = {
   rapida: { label: 'Rápida', reviews: 0, hooks: 1 },
@@ -50,19 +51,27 @@ function withTimeout(ms, outer) {
 const WAITS = [4000, 10000, 20000];
 
 export async function complete(cfg, prompt, { signal, log = () => {}, temperature = 0.8 } = {}) {
-  if (!cfg.baseUrl) throw new Error('Configura tu servidor FreeLLMAPI en Ajustes › Motor.');
+  if (!cfg.baseUrl) throw new Error('Conecta tu motor de IA en Ajustes.');
+  const direct = directOf(cfg.baseUrl);
   const models = modelChain(cfg.model);
   let last;
   for (let attempt = 0; attempt <= WAITS.length; attempt++) {
     if (attempt) {
-      log(`El servidor está saturado (${last.message}). Reintento ${attempt}/${WAITS.length}…`);
+      log(`${direct ? DIRECT[direct].label : 'El servidor'} está saturado (${last.message}). Reintento ${attempt}/${WAITS.length}…`);
       await new Promise((r) => setTimeout(r, WAITS[attempt - 1]));
       if (signal?.aborted) throw signal.reason || new Error('cancelado');
     }
     const model = models[attempt % models.length];
     log(`Pensando con ${model}…`);
-    const tm = withTimeout((cfg.timeout || 150) * 1000, signal);
+    const ms = Math.max(cfg.timeout || 150, direct ? cfg.timeoutMin ?? 300 : 0) * 1000; // the strong models think before they write
+    const tm = withTimeout(ms, signal);
     try {
+      if (direct) {
+        const out = await askDirect(cfg, model, prompt, { signal: tm.signal, timeoutMs: ms });
+        if (out.trim()) return out;
+        last = new Error(`${model}: respuesta vacía`);
+        continue;
+      }
       const r = await fetch(`${cfg.baseUrl}/chat/completions`, {
         method: 'POST', headers: headers(cfg), signal: tm.signal, ...lan(cfg.baseUrl),
         body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature }),
@@ -84,6 +93,7 @@ export async function complete(cfg, prompt, { signal, log = () => {}, temperatur
       last = new Error(e.message === 'tiempo agotado' ? `${model}: sin respuesta a tiempo` : `${model}: ${e.message}`);
     } finally { tm.done(); }
   }
+  if (direct) throw new Error(`${DIRECT[direct].label} no pudo responder (${last?.message}). Revisa tu conexión a internet e inténtalo otra vez.`);
   throw new Error(`FreeLLMAPI no pudo responder (${last?.message}). Comprueba la dirección, que el servidor esté encendido y que tenga claves de proveedores.`);
 }
 
@@ -129,6 +139,7 @@ export async function connect(input, apiKey) {
     if (Array.isArray(j?.data)) return { baseUrl, models: j.data.length };
   }
   if (await lanDenied(list[0])) throw new Error('El navegador tiene bloqueado el acceso a tu red local. Toca el icono junto a la dirección de la página › Configuración del sitio › Acceso a la red local › Permitir, y recarga.');
+  if (space(new URL(list[0]).hostname) === 'loopback') throw new Error('No hay un servidor encendido en este aparato. En el teléfono abre Termux y escribe: reelforge iniciar. En la PC abre ReelForge y enciende FreeLLMAPI.');
   throw new Error('No hay respuesta en esa dirección. En la PC abre ReelForge › Configuración › IA generativa › «📱 Conectar celular» y déjalo encendido; los dos aparatos deben estar en la misma Wi-Fi.');
 }
 
@@ -143,6 +154,6 @@ export function rankModels(list, max = 4) {
 
 export async function testEngine(cfg) {
   const t0 = performance.now();
-  const out = await complete({ ...cfg, timeout: Math.min(cfg.timeout || 60, 60) }, 'Responde solo: OK', { temperature: 0 });
+  const out = await complete({ ...cfg, timeout: Math.min(cfg.timeout || 60, 60), timeoutMin: 60 }, 'Responde solo: OK', { temperature: 0 });
   return { ms: Math.round(performance.now() - t0), reply: out.trim().slice(0, 40) };
 }

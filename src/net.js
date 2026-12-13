@@ -37,6 +37,7 @@ export async function lanDenied(url) {
 }
 
 // What the person types → addresses to try. A bare IP means ReelForge on that PC (relay 31416) or FreeLLMAPI itself (31415).
+// On this same device it can also be the Termux server (3001).
 export function candidates(input) {
   const s = String(input || '').trim().replace(/\/+$/, '');
   if (!s) return [];
@@ -44,5 +45,6 @@ export function candidates(input) {
   const path = u.pathname === '/' ? '/v1' : /\/v1$/.test(u.pathname) ? u.pathname : `${u.pathname}/v1`;
   const at = (port) => `${u.protocol}//${u.hostname}${port ? `:${port}` : ''}${path}`;
   if (u.protocol === 'https:' || u.port) return [at(u.port)];
+  if (space(u.hostname) === 'loopback') return [at(3001), at(31416), at(31415)];
   return space(u.hostname) ? [at(31416), at(31415)] : [at(31415), at(31416)];
 }

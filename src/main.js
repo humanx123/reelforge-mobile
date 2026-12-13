@@ -9,6 +9,8 @@ import { drawFrame, THEMES, W, H } from './renderer.js';
 import { direct, PLACES, ACTIONS, SHOTS, CUTS, PAIRS } from './director.js';
 import { exportMp4, canExport } from './exporter.js';
 import * as CL from './cloud.js';
+import * as DR from './direct.js';
+import { space } from './net.js';
 import * as PR from './pair.js';
 import * as NT from './notify.js';
 import * as CH from './channels.js';
@@ -69,6 +71,7 @@ async function boot() {
   }
   NT.onTap(go);
   route();
+  listenLinks();
   if (S.data) {
     const due = S.data.projects.filter((p) => p.schedule?.at && !p.published && p.schedule.at <= Date.now());
     if (due.length) toast(`📣 Tienes ${due.length} reel${due.length > 1 ? 's' : ''} programado${due.length > 1 ? 's' : ''} para publicar. Míralos en Producción.`);
@@ -83,16 +86,21 @@ function route() {
   if (view === 'canales') return shell('canales', channelsView(id));
   if (view === 'skills') return shell('skills', skillsView());
   if (view === 'ajustes') {
-    const sub = { nube: cloudView, voz: elevenView, pc: pcView, manual: manualView, guia: guideView }[id];
+    const sub = { nube: cloudView, voz: elevenView, pc: pcView, telefono: phoneView, directo: directView, manual: manualView, guia: guideView }[id];
     return shell('ajustes', sub ? sub() : settingsView());
   }
   return shell('crear', createView());
 }
 
+const engineName = (c) => {
+  const d = DR.directOf(c.baseUrl);
+  return d ? `✳ ${DR.DIRECT[d].label}` : CL.isCloud(c.baseUrl) ? '☁ Mi servidor' : c.pc ? '💻 Mi PC' : c.phone ? '📱 Este teléfono' : 'FreeLLMAPI';
+};
+
 function shell(active, content) {
   const nav = [['crear', '＋', 'Crear'], ['produccion', '▦', 'Producción'], ['canales', '◎', 'Canales'], ['skills', '✦', 'Skills'], ['ajustes', '⚙', 'Ajustes']];
   const c = cfg();
-  const engine = !c.baseUrl ? 'Conecta el motor' : CL.isCloud(c.baseUrl) ? `☁ Mi servidor · ${LLM.POWERS[c.power]?.label}` : c.pc ? `💻 Mi PC · ${LLM.POWERS[c.power]?.label}` : `FreeLLMAPI · ${LLM.POWERS[c.power]?.label}`;
+  const engine = c.baseUrl ? `${engineName(c)} · ${LLM.POWERS[c.power]?.label}` : 'Conecta el motor';
   $app.replaceChildren(
     h('header', { class: 'top' },
       h('div', { class: 'brand' }, h('span', { class: 'dot' }), 'ReelForge'),
@@ -101,6 +109,26 @@ function shell(active, content) {
     h('nav', { class: 'tabs' }, nav.map(([id, ic, label]) =>
       h('button', { class: active === id ? 'on' : '', onclick: () => go(`#/${id}`) }, h('i', {}, ic), h('span', {}, label)))));
   window.scrollTo(0, 0);
+}
+
+// ── `reelforge conectar` in Termux opens the app with the address and key of the phone's server ──
+let pendingLink = null;
+async function listenLinks() {
+  if (!native()) return;
+  const { App } = await import('@capacitor/app');
+  const take = (url) => { const l = PR.parseConnect(url); if (l) { pendingLink = l; offerLink(); } };
+  await App.addListener('appUrlOpen', (e) => take(e.url));
+  const first = await App.getLaunchUrl().catch(() => null);
+  if (first?.url) take(first.url);
+}
+// Any app can open this one, so nothing changes until the person accepts.
+async function offerLink() {
+  if (!S.session || !pendingLink) return; // after signing in it is offered again
+  const l = pendingLink; pendingLink = null;
+  if (cfg().baseUrl === `http://${l.host}/v1` && cfg().apiKey === l.key) { toast('✔ El servidor de este teléfono ya está conectado'); return; }
+  if (!confirm(`¿Usar el servidor de IA de este teléfono (${l.host}) como motor?\n\nAcepta sólo si acabas de ejecutar «reelforge» en Termux.`)) return;
+  const r = await busy('Conectando con tu servidor…', () => connectIp(l.host, l.key));
+  if (r) { toast('✔ Conectado al servidor de este teléfono'); go('#/ajustes'); route(); }
 }
 
 // ── auth ──
@@ -143,6 +171,7 @@ async function authView() {
     if (!S.data.settings?.cloud && isEmail(email)) await linkCloud(email, pw, { quiet: mode === 'login' });
     go(!S.data.settings?.baseUrl ? '#/ajustes' : S.data.settings?.cloud && !S.data.settings.cloud.fed ? '#/ajustes/nube' : '#/crear');
     route();
+    offerLink();
   };
   btn.onclick = submit;
   pass.onkeydown = (e) => e.key === 'Enter' && submit();
@@ -1055,7 +1084,7 @@ const IMG = (n) => `${import.meta.env.BASE_URL}guide/${n}`;
 
 function useEngine(baseUrl, apiKey, extra = {}) {
   S.data.settings = { ...S.data.settings, baseUrl, apiKey, model: 'auto', ...extra };
-  if (!('pc' in extra)) delete S.data.settings.pc;
+  for (const k of ['pc', 'phone']) if (!(k in extra)) delete S.data.settings[k];
   return save();
 }
 
@@ -1067,7 +1096,8 @@ async function testNow(out) {
 
 function settingsView() {
   const c = cfg();
-  const where = !c.baseUrl ? 'Sin conectar' : CL.isCloud(c.baseUrl) ? '☁ Mi servidor en la nube' : c.pc ? `💻 Mi PC (${c.pc.pc || c.pc.host})` : `✍ ${c.baseUrl}`;
+  const direct = DR.directOf(c.baseUrl);
+  const where = !c.baseUrl ? 'Sin conectar' : direct ? `✳ ${DR.DIRECT[direct].label} · ${c.model}` : CL.isCloud(c.baseUrl) ? '☁ Mi servidor en la nube' : c.pc ? `💻 Mi PC (${c.pc.pc || c.pc.host})` : c.phone ? `📱 Este teléfono (${new URL(c.baseUrl).host})` : `✍ ${c.baseUrl}`;
   const opt = (href, ic, title, sub, on) => h('button', { class: `opt ${on ? 'on' : ''}`, onclick: () => go(href) }, h('i', {}, ic), h('div', {}, h('b', {}, title), h('small', {}, sub)), h('span', {}, '›'));
   const handle = h('input', { value: c.handle, placeholder: '@tucanal', autocapitalize: 'none' });
   const closer = h('input', { value: c.closer });
@@ -1088,10 +1118,12 @@ function settingsView() {
     h('div', { class: 'card' }, h('h3', {}, 'Conectar motor de IA'), h('p', { class: 'muted' }, `Ahora: ${where}`),
       opt('#/ajustes/nube', '☁', 'Mi servidor (automático)', c.cloud ? `Creado con ${c.cloud.email}. Aliméntalo con tus claves gratis.` : 'Se crea con tu correo: dirección y clave propias.', CL.isCloud(c.baseUrl)),
       opt('#/ajustes/pc', '💻', 'Mi PC con FreeLLMAPI', 'Escanea el QR de ReelForge en la PC o búscala en tu Wi-Fi.', !!c.pc),
-      opt('#/ajustes/manual', '🔌', 'IP y clave API', 'Escribe la IP de tu PC y la clave de FreeLLMAPI. Funciona en la web y en la app; también con un servidor propio o un túnel.', c.baseUrl && !c.pc && !CL.isCloud(c.baseUrl)),
+      opt('#/ajustes/telefono', '📱', 'Servidor en este teléfono (Termux)', 'Tu propio servidor de IA dentro del teléfono, con un comando. Sin PC.', !!c.phone),
+      opt('#/ajustes/directo', '✳', 'Claude o ChatGPT', 'Directo con tu clave API de Anthropic u OpenAI, sin servidor.', !!direct),
+      opt('#/ajustes/manual', '🔌', 'IP y clave API', 'Escribe la IP de tu PC y la clave de FreeLLMAPI. Funciona en la web y en la app; también con un servidor propio o un túnel.', c.baseUrl && !c.pc && !c.phone && !direct && !CL.isCloud(c.baseUrl)),
       opt('#/ajustes/guia', '📖', 'Guía con imágenes', 'Cómo obtener la clave y alimentar las API paso a paso.'),
       c.baseUrl ? h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => testNow(out) }, 'Probar conexión'),
-        h('button', { class: 'primary', onclick: async () => {
+        direct ? null : h('button', { class: 'primary', onclick: async () => {
           const m = await busy('Buscando los modelos más fuertes…', async () => LLM.rankModels(await LLM.listModels(cfg())));
           if (!m) return;
           S.data.settings = { ...S.data.settings, model: m, power: 'maxima', timeout: 300 };
@@ -1110,7 +1142,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.5 · código abierto'));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.6 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.
@@ -1175,6 +1207,85 @@ const PROVIDER_STEPS = [
 ];
 const providerSteps = () => h('ol', { class: 'steps' }, PROVIDER_STEPS.map(([n, url, t]) => h('li', {}, h('b', {}, n), ' — ', t, ' ', ext(url, 'Abrir'))));
 
+// 📱 FreeLLMAPI inside the phone, with Termux. The command lives in public/termux.sh.
+const TERMUX_CMD = 'curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash';
+const command = (cmd) => h('div', { class: 'cmd' }, h('pre', {}, cmd), copy(cmd));
+function phoneView() {
+  const c = cfg();
+  const key = h('input', { type: 'password', placeholder: 'freellmapi-…', autocomplete: 'off', value: c.phone ? c.apiKey : '' });
+  const address = h('input', { value: c.phone ? new URL(c.baseUrl).host : '127.0.0.1:3001', autocapitalize: 'none', autocomplete: 'off', inputmode: 'url' });
+  const out = h('p', { class: 'muted' });
+  const doIt = async () => {
+    if (!key.value.trim()) return toast('Pega la clave que muestra Termux.', 'err');
+    const r = await busy('Conectando con tu servidor…', (log) => {
+      if (web443()) log('Si el navegador pregunta por las apps de este dispositivo, toca «Permitir».');
+      return connectIp(address.value, key.value.trim());
+    });
+    if (r) { toast('✔ Conectado al servidor de este teléfono'); route(); }
+  };
+  return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Servidor en este teléfono')),
+    c.phone ? h('div', { class: 'card' }, h('p', { class: 'ok' }, '✔ Es tu motor actual.'), h('p', { class: 'fine' }, `Dirección ${new URL(c.baseUrl).host} · clave ${mask(c.apiKey)}. Si no responde, abre Termux y escribe: reelforge iniciar`),
+      h('button', { class: 'ghost small', onclick: () => testNow(out) }, 'Probar'), out) : null,
+    h('div', { class: 'card' }, h('p', {}, 'Instala tu propio FreeLLMAPI dentro del teléfono. Las claves se guardan cifradas aquí, sin PC y sin cuenta. Necesitas Android 7 o más nuevo y unos 500 MB libres.'),
+      h('ol', { class: 'steps' },
+        h('li', {}, h('b', {}, 'Instala Termux'), ' desde F-Droid (la de Google Play está limitada). ', ext('https://f-droid.org/packages/com.termux/', 'Descargar Termux')),
+        h('li', {}, h('b', {}, 'Abre Termux y pega este comando'), ' (mantén pulsada la pantalla › Paste) y pulsa Enter:', command(TERMUX_CMD)),
+        h('li', {}, h('b', {}, 'Agrega tus claves'), ' en el menú que aparece (si Android pregunta si Termux puede seguir en segundo plano, acepta): Gemini o Groq son gratis. También puedes usar tu propia IA (Ollama, LM Studio…).'),
+        h('li', {}, h('b', {}, 'Conecta: '), native() ? 'al terminar, Termux abre esta app y pregunta si quieres usarlo. Acepta y listo.' : 'copia aquí la clave que muestra Termux al terminar.'))),
+    h('div', { class: 'card' }, h('h3', {}, native() ? 'O conéctalo a mano' : 'Conectar'),
+      h('p', { class: 'fine' }, 'En Termux escribe «reelforge conectar» para ver la dirección y la clave.'),
+      field('Dirección', address), field('Clave', key), h('button', { class: 'primary', onclick: doIt }, 'Conectar')),
+    h('details', { class: 'card help' }, h('summary', {}, 'Comandos útiles en Termux'),
+      h('ul', {}, [['reelforge iniciar', 'lo enciende (por ejemplo, después de reiniciar el teléfono)'], ['reelforge claves', 'agrega o quita claves'], ['reelforge probar', 'comprueba que la IA responde'],
+        ['reelforge detener', 'lo apaga'], ['reelforge panel', 'abre el panel completo'], ['reelforge autoinicio', 'arranca solo con el teléfono'], ['reelforge actualizar', 'instala la versión nueva'], ['reelforge quitar', 'lo borra todo']]
+        .map(([k, t]) => h('li', {}, h('code', {}, k), ` — ${t}`)))),
+    h('details', { class: 'card help' }, h('summary', {}, 'Si deja de responder'),
+      h('p', {}, 'Algunos teléfonos cierran las apps en segundo plano. En Ajustes de Android › Apps › Termux › Batería elige «Sin restricciones», y no cierres la notificación de Termux mientras creas videos.')));
+}
+
+// ✳ Claude or ChatGPT with the person's own API key.
+function directView() {
+  const c = cfg();
+  const now = DR.directOf(c.baseUrl);
+  const out = h('p', { class: 'muted' });
+  const card = (id) => {
+    const d = DR.DIRECT[id], saved = c.direct?.[id];
+    const key = h('input', { type: 'password', placeholder: d.placeholder, autocomplete: 'off', autocapitalize: 'none' });
+    const keep = async (x) => { S.data.settings.direct = { ...S.data.settings.direct, [id]: x }; await save(); };
+    const start = async (x) => { await keep(x); await useEngine(d.baseUrl, x.key, { model: x.model }); };
+    const model = saved && h('select', { onchange: async () => { const x = { ...saved, model: model.value }; if (now === id) await start(x); else await keep(x); toast(`Modelo: ${x.model}`); route(); } },
+      saved.models.map(([v, l]) => h('option', { value: v, selected: v === saved.model }, l)));
+    const doIt = async () => {
+      const k = key.value.trim(), bad = DR.keyProblem(id, k);
+      if (bad) return toast(bad, 'err');
+      const models = await busy(`Comprobando tu clave de ${d.label}…`, () => DR.connectDirect(id, k));
+      if (!models) return;
+      await start({ key: k, models, model: models[0][0] });
+      toast(`✔ ${d.label} conectado`); route();
+    };
+    return h('div', { class: `card ${saved ? 'set' : ''}` },
+      h('div', { class: 'ph' }, h('h3', {}, d.label), saved ? h('span', { class: 'badge ok' }, mask(saved.key)) : ext(d.keyUrl, 'Obtener clave')),
+      saved ? [field('Modelo', model),
+        now === id ? [h('p', { class: 'ok' }, '✔ Es tu motor actual.'), h('button', { class: 'ghost small', onclick: () => testNow(out) }, 'Probar'), out]
+          : h('button', { class: 'primary', onclick: async () => { await start(saved); toast(`Motor: ${d.label}`); route(); } }, 'Usar como motor'),
+        h('button', { class: 'link danger', onclick: async () => {
+          if (!confirm(`¿Quitar tu clave de ${d.label} de este aparato?`)) return;
+          delete S.data.settings.direct[id];
+          if (now === id) { if (c.cloud) await useEngine(c.cloud.baseUrl, c.cloud.apiKey); else await useEngine('', ''); }
+          await save(); route();
+        } }, 'Quitar clave')]
+        : [key, h('button', { class: 'primary big', onclick: doIt }, `Conectar ${d.label}`)]);
+  };
+  return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Claude o ChatGPT')),
+    h('p', { class: 'muted' }, 'Tu clave se guarda cifrada en este aparato y sólo se envía a Anthropic u OpenAI.'),
+    h('div', { class: 'note warn' }, 'Se usa una clave API, que se paga por uso y aparte: una suscripción de Claude Pro/Max o ChatGPT Plus no la incluye. Pon un límite de gasto en tu cuenta. Con potencia Máxima se gasta más.'),
+    card('claude'), card('chatgpt'),
+    h('details', { class: 'card help' }, h('summary', {}, '¿Cómo saco la clave?'), h('ol', { class: 'steps' },
+      h('li', {}, h('b', {}, 'Claude'), ' — entra a la consola de Anthropic › «Create Key» › copia (empieza con sk-ant-). En Billing agrega saldo. ', ext(DR.DIRECT.claude.keyUrl, 'Claves'), ' ', ext(DR.DIRECT.claude.billUrl, 'Saldo')),
+      h('li', {}, h('b', {}, 'ChatGPT'), ' — entra a la plataforma de OpenAI › «Create new secret key» › copia (empieza con sk-). En Billing agrega saldo. ', ext(DR.DIRECT.chatgpt.keyUrl, 'Claves'), ' ', ext(DR.DIRECT.chatgpt.billUrl, 'Saldo')))),
+    h('p', { class: 'fine' }, 'Si Claude prefiere no tratar un tema, Anthropic lo intenta una vez con otro de sus modelos antes de rendirse.'));
+}
+
 // 💻 Pair with the FreeLLMAPI on the PC through ReelForge desktop's relay.
 function pcView() {
   const c = cfg();
@@ -1227,12 +1338,14 @@ function pcView() {
     h('p', { class: 'fine' }, 'Fuera de casa la PC no se alcanza: para eso usa «Mi servidor» en la nube, o un túnel (ver la guía).'));
 }
 
+const onPhone = (baseUrl) => /Android/i.test(navigator.userAgent) && space(new URL(baseUrl).hostname) === 'loopback';
+
 // «IP + clave»: the same on the web page and in the app.
 async function connectIp(address, key) {
   const r = await LLM.connect(address, key);
   const host = new URL(r.baseUrl).host;
   const relay = host.endsWith(`:${PR.RELAY_PORT}`) ? await PR.hello(host, 4000) : null; // ReelForge on the PC: it also improves voices
-  await useEngine(r.baseUrl, key, relay ? { pc: { host, pc: relay.pc, at: Date.now() } } : {});
+  await useEngine(r.baseUrl, key, relay ? { pc: { host, pc: relay.pc, at: Date.now() } } : onPhone(r.baseUrl) ? { phone: true } : {});
   return { ...r, pc: relay?.pc };
 }
 
@@ -1293,12 +1406,17 @@ function guideView() {
       h('ul', {},
         h('li', {}, h('b', {}, '☁ Mi servidor: '), 'lo más fácil. Ya se creó con tu correo; sólo pégale una o más claves gratis. Funciona en cualquier lugar.'),
         h('li', {}, h('b', {}, '💻 Mi PC: '), 'usa el FreeLLMAPI de tu computadora (con todas sus claves). Funciona en la misma Wi-Fi.'),
+        h('li', {}, h('b', {}, '📱 Este teléfono (Termux): '), 'tu propio servidor dentro del teléfono, con un comando. No necesita PC.'),
+        h('li', {}, h('b', {}, '✳ Claude o ChatGPT: '), 'directo con tu clave API de pago de Anthropic u OpenAI.'),
         h('li', {}, h('b', {}, '🔌 IP y clave API: '), 'escribes la IP de tu PC y la clave. Sirve en la página web (Chrome o Edge) y en la app, y también para un servidor propio o un túnel.'))),
     h('details', { class: 'card help', open: true }, h('summary', {}, '☁ Alimentar Mi servidor'),
       h('p', {}, 'En Ajustes › Mi servidor verás tu dirección, tu clave y la lista de proveedores. Para cada uno: «Obtener clave» › crea la clave › cópiala › pégala › «Guardar». La app la comprueba al momento.'),
       fig('rf-servidor.webp', 'Mi servidor: (1) tu dirección y tu clave, generadas con tu correo; (2) «Obtener clave» abre la página del proveedor; (3) pega la clave y toca «Guardar».'),
       providerSteps(),
       h('button', { class: 'primary', onclick: () => go('#/ajustes/nube') }, 'Ir a Mi servidor')),
+    h('details', { class: 'card help' }, h('summary', {}, '📱 Servidor en el teléfono con Termux'),
+      h('p', {}, 'Instala Termux desde F-Droid, ábrelo, pega este comando y sigue el menú:'), command(TERMUX_CMD),
+      h('button', { class: 'primary', onclick: () => go('#/ajustes/telefono') }, 'Ver los pasos')),
     h('details', { class: 'card help' }, h('summary', {}, '💻 FreeLLMAPI en la PC: obtener la clave'),
       h('ol', { class: 'steps' },
         h('li', {}, 'Instala ReelForge para Windows y abre Configuración › IA generativa. Toca «Encender» y luego «Abrir panel»: se abre el panel de FreeLLMAPI en http://127.0.0.1:31415.'),

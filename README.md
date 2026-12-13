@@ -3,6 +3,29 @@
 Crea Shorts y Reels animados desde el celular (Android o iPhone), con **tu propio FreeLLMAPI** como motor de IA.
 Es la versión móvil de [ReelForge](https://github.com/humanx123/reelforge).
 
+**[Descargar el APK y ver la guía paso a paso, con capturas](https://humanx123.github.io/reelforge-mobile/descargar/)** · [Versión web](https://humanx123.github.io/reelforge-mobile/)
+
+## Tu propio servidor de IA en el teléfono (Termux)
+Instala [Termux desde F-Droid](https://f-droid.org/packages/com.termux/) (Android 7 o más nuevo, unos 500 MB libres), pega este comando y pulsa Enter:
+
+```bash
+curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash
+```
+
+Instala [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) dentro del teléfono, crea su clave, te deja agregar las tuyas (Gemini, Groq, Cerebras, Mistral, OpenRouter, NVIDIA) **o tu propia IA** (Ollama, LM Studio o cualquier servidor compatible con OpenAI) y conecta la app con un toque. El servidor sólo escucha en `127.0.0.1` (salvo que actives `reelforge red`), guarda las claves cifradas y no activa servicios de terceros por su cuenta.
+
+| Comando | Para qué |
+| --- | --- |
+| `reelforge` | Menú de claves y conexión con la app |
+| `reelforge iniciar` / `reelforge detener` | Encender o apagar (enciéndelo después de reiniciar el teléfono) |
+| `reelforge conectar` | Volver a vincular la app |
+| `reelforge quitar` | Borrar el servidor y sus claves |
+
+El código está en [`termux/`](termux) y [`public/termux.sh`](public/termux.sh).
+
+## Claude o ChatGPT, directo
+En **Ajustes › Claude o ChatGPT** pega tu clave API de Anthropic u OpenAI y toca **Conectar**. No hace falta servidor: la clave se guarda cifrada en tu aparato y sólo viaja a ese servicio. Se paga por uso, aparte de la suscripción: Claude Pro/Max y ChatGPT Plus no incluyen la clave API.
+
 ## Qué hace
 1. **Guion**: a partir de un tema, y opcionalmente una fuente o tus notas.
    - Con **variaciones A/B del gancho**, para elegir el más fuerte o probarlos como trial reels.

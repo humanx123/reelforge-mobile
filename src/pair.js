@@ -15,6 +15,15 @@ export function parsePairQr(text) {
   return hosts.length && code.length === 6 ? { hosts, code } : null;
 }
 
+// reelforge://conectar?h=127.0.0.1:3001&k=freellmapi-…  (sent by the phone's own server: only this same device is accepted)
+export function parseConnect(text) {
+  const m = String(text || '').trim().match(/^reelforge:\/\/conectar\/?\?(.+)$/i);
+  if (!m) return null;
+  const q = new URLSearchParams(m[1]);
+  const host = q.get('h') || '', key = q.get('k') || '';
+  return /^(127\.0\.0\.1|localhost):\d{2,5}$/.test(host) && /^[\w-]{16,200}$/.test(key) ? { host, key } : null;
+}
+
 export function hostOf(input) {
   let s = String(input || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
   if (!s) return '';

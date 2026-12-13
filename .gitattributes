@@ -2,3 +2,6 @@
 *.png binary
 *.jar binary
 *.bat text eol=crlf
+public/termux.sh text eol=lf
+termux/*.mjs text eol=lf
+*.tgz binary

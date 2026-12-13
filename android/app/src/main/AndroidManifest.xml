@@ -23,6 +23,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- `reelforge conectar` in Termux: address and key of the server on this same phone -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="reelforge" android:host="conectar" />
+            </intent-filter>
+
         </activity>
 
         <provider

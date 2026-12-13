@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# ReelForge: tu propio servidor de IA en el teléfono, con Termux.
+#   curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash
+# Instala Node y FreeLLMAPI (ya empaquetado, ~4 MB) en ~/.reelforge y el comando «reelforge».
+# Código: https://github.com/humanx123/reelforge-mobile/tree/main/termux
+SHA256=3a3494136eff4146664589aef3f5ef562b8747706f8cc9d95b00674e842596f7
+SITE="${REELFORGE_SITE:-https://humanx123.github.io/reelforge-mobile}"
+
+say() { printf '\033[1;35m▸\033[0m %s\n' "$1"; }
+die() { printf '\033[1;31m✖ %s\033[0m\n' "$1" >&2; exit 1; }
+node_ok() { command -v node >/dev/null 2>&1 && node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; }
+apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" </dev/null; }
+
+main() {
+  set -eu
+  local base="$HOME/.reelforge" termux='' bindir wizard=1 was=''
+  [ "${1:-}" != "--sin-asistente" ] || wizard=''
+  case "${PREFIX:-}" in *com.termux*) termux=1 ;; esac
+
+  if [ -n "$termux" ]; then
+    bindir="$PREFIX/bin"
+    if ! node_ok; then
+      say "Instalando Node (puede tardar unos minutos)…"
+      apt_get update || die "Termux no pudo leer sus repositorios. Si lo instalaste de Google Play, usa el de F-Droid. Si no, ejecuta «termux-change-repo» y repite."
+      # A fresh Termux must be upgraded first: new Node with old libraries does not start.
+      apt_get full-upgrade || die "No se pudieron actualizar los paquetes de Termux."
+      apt_get install nodejs-lts curl tar coreutils || die "No se pudo instalar Node."
+    fi
+  else
+    bindir="$HOME/.local/bin"
+  fi
+  node_ok || die "Hace falta Node 22.13 o más nuevo."
+
+  TMP_RF="$(mktemp -d)"
+  trap 'rm -rf "$TMP_RF"' EXIT
+  say "Descargando el servidor…"
+  curl -fsSL --retry 3 "$SITE/termux/servidor.tgz" -o "$TMP_RF/s.tgz" </dev/null || die "No se pudo descargar. Revisa tu conexión."
+  echo "$SHA256  $TMP_RF/s.tgz" | sha256sum -c - >/dev/null 2>&1 || die "La descarga no coincide con su huella. Vuelve a intentarlo en unos minutos."
+  mkdir -p "$TMP_RF/app" "$bindir" "$base"
+  chmod 700 "$base"
+  tar -xzf "$TMP_RF/s.tgz" -C "$TMP_RF/app"
+
+  if [ -f "$base/app/reelforge.mjs" ] && [ -f "$base/servidor.pid" ]; then
+    was=1
+    node "$base/app/reelforge.mjs" detener </dev/null || true
+  fi
+  rm -rf "$base/app"
+  mv "$TMP_RF/app" "$base/app"
+  printf '#!%s\nexec node "%s/app/reelforge.mjs" "$@"\n' "$(command -v sh)" "$base" > "$bindir/reelforge"
+  chmod 755 "$bindir/reelforge"
+  say "Instalado. Comando: reelforge"
+
+  if [ -z "$wizard" ]; then
+    [ -z "$was" ] || "$bindir/reelforge" iniciar </dev/null
+  elif (: </dev/tty) 2>/dev/null; then
+    "$bindir/reelforge" asistente </dev/tty
+  else
+    "$bindir/reelforge" iniciar </dev/null
+    say "Agrega tus claves con: reelforge claves"
+  fi
+}
+main "$@"

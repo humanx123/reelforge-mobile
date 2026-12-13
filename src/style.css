@@ -251,3 +251,5 @@ input.code { font-size: 26px; letter-spacing: .3em; text-align: center; font-wei
 .vrows th, .vrows td { padding: 5px 6px 5px 0; border-bottom: 1px solid var(--line); }
 .check { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; font-size: 14px; }
 .check input { width: 20px; height: 20px; flex: none; }
+.cmd { margin: 8px 0; }
+.cmd pre { margin: 0 0 6px; white-space: pre-wrap; word-break: break-all; user-select: all; }
