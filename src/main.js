@@ -2,7 +2,7 @@ import './style.css';
 import * as ST from './store.js';
 import * as LLM from './llm.js';
 import * as SC from './scenes.js';
-import { SKILLS, STAGES, isOn } from './skills.js';
+import { SKILLS, STAGES, isOn, enabledSkills, SKILLS_BATCH } from './skills.js';
 import { ICON_NAMES } from './icons.js';
 import { LOOKS } from './looks.js';
 import { drawFrame, THEMES, W, H } from './renderer.js';
@@ -536,7 +536,7 @@ function recordCard(p, c) {
     }).catch((e) => { toast(e.message, 'err'); return null; });
     if (!take) return;
     const ok = await busy('Ajustando las animaciones a tu voz…', async () => { await finishTake(p, take.blob, take.marks); return true; });
-    if (ok) { toast('✔ Voz grabada y sincronizada. Revísala con ▶'); route(); }
+    if (ok) await afterTake(p, '✔ Voz grabada y sincronizada. Revísala con ▶');
   };
   return h('div', { class: 'card' }, h('h3', {}, '🎬 Grabar sobre el video'),
     p.board ? [
@@ -564,7 +564,7 @@ function plainRecorder(p) {
       btn.textContent = '● Grabar'; btn.classList.remove('on');
       try {
         await finishTake(p, new Blob(chunks, { type: rec.mimeType || 'audio/webm' }));
-        route(); toast(`Voz grabada · ${p.voiceDur.toFixed(1)} s`);
+        await afterTake(p, `Voz grabada · ${p.voiceDur.toFixed(1)} s`);
       } catch (e) { toast(e.message, 'err'); }
     };
     rec.start();
@@ -687,28 +687,76 @@ function elevenView() {
       h('p', { class: 'fine' }, 'Con el plan gratuito, ElevenLabs puede rechazar por API las voces de su biblioteca.')));
 }
 
-// ✨ Mejorar la voz grabada: en el celular (sin IA) o con la PC (IA local voice-enhance o su ElevenLabs).
-// La original se guarda aparte la primera vez, para comparar (A/B) y volver a ella.
+// ✨ Estudio de voz con IA. The person's AI reads the measurements with the voice skills and decides; the noise is
+// removed on this device (DeepFilterNet3), by ElevenLabs or by the PC; the finish is always applied here.
+// The original is kept apart the first time, to compare (A/B) and go back.
+const VOICE_WAIT = [90, 45]; // seconds for the decision and for the review; after that, the fixed rules of the skills
+function voiceAsk(c, log) {
+  if (!c.baseUrl) return null;
+  let turn = 0;
+  return (prompt) => {
+    const secs = VOICE_WAIT[Math.min(turn++, 1)];
+    const stop = new AbortController(); let t;
+    const skip = h('button', { class: 'ghost small' }, 'No esperar a la IA');
+    document.querySelector('.busy')?.append(skip);
+    const late = new Promise((_, rej) => { skip.onclick = () => { stop.abort(new Error('la saltaste')); rej(new Error('elegiste no esperarla')); }; t = setTimeout(() => { stop.abort(new Error('tardó demasiado')); rej(new Error('tu servidor de IA tardó demasiado')); }, secs * 1000); });
+    return Promise.race([LLM.askJson({ ...c, timeout: secs }, prompt, { signal: stop.signal, log, temperature: 0.2 }), late]).finally(() => { clearTimeout(t); skip.remove(); });
+  };
+}
+
+async function improveVoice(p, engine, log) {
+  const c = cfg(), origKey = `${p.id}~orig`;
+  // Always from the original, never from an already improved version.
+  const orig = (await ST.loadVoice(S.session, origKey)) || (await ST.loadVoice(S.session, p.id));
+  if (!orig) throw new Error('No encuentro la grabación.');
+  let source = orig, by = 'DeepFilterNet3 en este aparato', clean = false; const extra = [];
+  if (engine !== 'device') {
+    log(engine === 'eleven' ? 'ElevenLabs está aislando tu voz…' : 'Tu PC está limpiando la voz…');
+    try {
+      const x = engine === 'eleven' ? await EL.enhance(c.eleven, 'isolate', orig) : await EN.pcEnhance(c, 'isolate', orig);
+      source = x.blob; clean = true; by = x.attribution || x.label; extra.push(...(x.warnings || []));
+    } catch (e) { extra.push(`${e.message} Usé la limpieza con IA de este aparato.`); }
+  }
+  const skills = enabledSkills(c).filter((s) => s.stage === 'voz');
+  const secs = (await EN.decode(orig)).duration;
+  const r = await EN.studio(source, { ask: voiceAsk(c, log), log, skills, clean, text: SC.phrases(p).join(' '), seconds: secs });
+  if (!(await ST.loadVoice(S.session, origKey))) await ST.saveVoice(S.session, origKey, orig);
+  await ST.saveVoice(S.session, p.id, r.blob);
+  p.voiceDur = r.duration;
+  if (!r.ai) extra.push(!c.baseUrl ? 'Sin servidor de IA conectado: usé los criterios fijos de las skills. Conéctalo en Ajustes para que la IA decida.'
+    : !skills.length ? 'Tienes apagadas las skills de voz: usé criterios fijos. Enciéndelas en Skills › Voz.' : `La IA no respondió (${r.note}). Usé los criterios fijos de las skills.`);
+  p.voiceEnh = { label: r.ai ? 'estudio con IA' : 'estudio', attribution: by, warnings: [...extra, ...r.warnings], ai: r.ai, reviewed: r.reviewed, why: r.plan.why, rows: r.rows, skills: r.skills, at: Date.now() };
+  await save();
+}
+
+// Right after recording: improve it at once on this device (free). ElevenLabs is never used here by itself: it costs credits.
+async function afterTake(p, msg) {
+  if (cfg().voiceAuto !== false) {
+    const ok = await busy('Mejorando tu voz con IA…', async (log) => { await improveVoice(p, 'device', log); return true; });
+    if (ok) msg = '✔ Voz grabada, sincronizada y mejorada. Compárala con la original.';
+  }
+  toast(msg); route();
+}
+
 function enhanceCard(p) {
   const c = cfg();
   const origKey = `${p.id}~orig`;
   const ab = h('div', { class: 'ab' });
   const pcBox = h('div', { class: 'col' });
-  const info = h('div', {});
-  const urls = [];
-  const player = (label, blob) => { const u = URL.createObjectURL(blob); urls.push(u); return h('div', {}, h('small', {}, label), h('audio', { controls: true, preload: 'metadata', src: u, style: 'width:100%' })); };
+  const player = (label, blob) => h('div', {}, h('small', {}, label), h('audio', { controls: true, preload: 'metadata', src: URL.createObjectURL(blob), style: 'width:100%' }));
   (async () => {
     const cur = await ST.loadVoice(S.session, p.id);
     const orig = p.voiceEnh ? await ST.loadVoice(S.session, origKey) : null;
     ab.replaceChildren(...(orig ? [player('A · original', orig), player(`B · mejorada (${p.voiceEnh.label})`, cur)] : cur ? [player('Tu grabación', cur)] : []));
   })();
-  if (p.voiceEnh) {
-    info.append(h('p', { class: 'fine' }, `Procesada con ${p.voiceEnh.attribution || p.voiceEnh.label}. Es automático: escúchala y compárala con la original antes de exportar.`),
-      ...(p.voiceEnh.warnings || []).map((w) => h('p', { class: 'note warn' }, `⚠ ${w}`)));
-  }
+  const v = p.voiceEnh;
+  const info = v ? h('div', {},
+    v.why?.length ? h('div', { class: 'vwhy' }, h('b', {}, v.ai ? `🎚 Lo que decidió la IA${v.reviewed ? ' (y revisó)' : ''}` : '🎚 Lo que se arregló'), h('ul', {}, v.why.map((x) => h('li', {}, x)))) : null,
+    v.rows?.length ? h('table', { class: 'vrows' }, h('tr', {}, h('th', {}, ''), h('th', {}, 'Antes'), h('th', {}, 'Después')), v.rows.map(([a, b1, b2]) => h('tr', {}, h('td', {}, a), h('td', {}, b1), h('td', {}, b2)))) : null,
+    (v.warnings || []).map((w) => h('p', { class: 'note warn' }, `⚠ ${w}`)),
+    h('p', { class: 'fine' }, `Ruido: ${v.attribution || v.label}.${v.skills?.length ? ` Skills: ${v.skills.join(', ')}.` : ''} Es automático: escúchala y compárala con la original antes de exportar.`)) : null;
   const apply = async (label, run) => {
     const r = await busy(label, async (log) => {
-      // Always improve the original, never an already improved version.
       const orig = (await ST.loadVoice(S.session, origKey)) || (await ST.loadVoice(S.session, p.id));
       if (!orig) throw new Error('No encuentro la grabación.');
       log('Procesando…');
@@ -732,10 +780,24 @@ function enhanceCard(p) {
     delete p.voiceEnh; await save(); route();
     toast('Volviste a la grabación original.');
   };
+
+  const engines = [['device', '📱 Aquí'], c.eleven?.key ? ['eleven', '🎧 ElevenLabs'] : null, EN.relayBase(c) ? ['pc', '💻 Mi PC'] : null].filter(Boolean);
+  const hints = { device: 'DeepFilterNet3 quita el ruido en este aparato: gratis y tu voz no sale de aquí.', eleven: 'ElevenLabs aísla tu voz (también quita eco). Gasta créditos de tu cuenta.', pc: 'Tu PC quita el ruido y te devuelve la voz por la Wi-Fi.' };
+  let engine = engines.some(([k]) => k === c.voiceEngine) ? c.voiceEngine : 'device';
+  const hint = h('p', { class: 'fine' }, hints[engine]);
+  const pick = engines.length > 1 ? h('div', { class: 'seg' }, engines.map(([k, l]) => h('button', { class: k === engine ? 'on' : '', onclick: (e) => {
+    engine = k; hint.textContent = hints[k]; S.data.settings.voiceEngine = k; save();
+    pick.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on');
+  } }, l))) : null;
+  const go1 = async () => {
+    const ok = await busy('Mejorando tu voz con IA…', async (log) => { await improveVoice(p, engine, log); return true; });
+    if (ok) { toast('✔ Voz mejorada. Compárala con la original.'); route(); }
+  };
+
   const elBox = h('div', { class: 'col' });
   if (c.eleven?.key) {
     const run = (label, m) => () => apply(`${label}…`, (blob) => EL.enhance(cfg().eleven, m, blob));
-    elBox.append(h('button', { class: 'ghost', onclick: run('ElevenLabs: aislando tu voz', 'isolate') }, '🎧 ElevenLabs · aislar mi voz'),
+    elBox.append(h('button', { class: 'ghost', onclick: run('ElevenLabs: aislando tu voz', 'isolate') }, '🎧 ElevenLabs · sólo aislar mi voz'),
       h('button', { class: 'ghost', onclick: run('ElevenLabs: cambiando la voz', 'voice') }, '🗣 ElevenLabs · pasar a la voz elegida'),
       h('p', { class: 'fine' }, 'Usan créditos de tu cuenta de ElevenLabs. La voz se elige arriba.'));
   }
@@ -746,20 +808,20 @@ function enhanceCard(p) {
         if (k.startsWith('el-')) toast('Usa créditos del ElevenLabs configurado en tu PC.');
         apply(`${label}…`, (blob) => EN.pcEnhance(c, k, blob));
       } }, st.methods?.[k] ? label : `${label} · ${k.startsWith('el-') ? 'sin clave en la PC' : 'instala el motor en la PC'}`));
-      pcBox.replaceChildren(...btns, ...[
-        !st.methods?.isolate ? h('p', { class: 'fine' }, 'Para la IA local: en la PC abre el reel › 🎙 Voz › «Instalar motor de mejora».') : null,
-        ...(st.warnings || []).map((w) => h('p', { class: 'note warn' }, `⚠ ${w}`))].filter(Boolean));
+      pcBox.replaceChildren(...btns, ...(st.warnings || []).map((w) => h('p', { class: 'note warn' }, `⚠ ${w}`)));
     }).catch((e) => pcBox.replaceChildren(h('p', { class: 'note warn' }, e.message)));
-  } else {
-    pcBox.append(h('p', { class: 'fine' }, 'Con tu PC conectada (Ajustes › Mi PC) puedes quitar ruido y eco con IA local o usar tu ElevenLabs de la PC.'),
-      h('button', { class: 'link', onclick: () => go('#/ajustes/pc') }, 'Conectar mi PC ›'));
   }
+  const auto = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: c.voiceAuto !== false, onchange: (e) => { S.data.settings.voiceAuto = e.target.checked; save(); } }), h('span', {}, 'Mejorarla sola cada vez que grabe'));
   return h('div', { class: 'card' },
-    h('h3', {}, '✨ Mejorar la voz'),
-    ab, info,
-    h('button', { class: 'ghost', onclick: () => apply('Limpiando la voz en el celular…', EN.quickClean) }, '📱 Limpieza rápida (en el celular, sin IA)'),
-    elBox, pcBox,
-    p.voiceEnh ? h('button', { class: 'link', onclick: restore }, '↺ Volver a la grabación original') : null);
+    h('h3', {}, '✨ Mejorar mi voz con IA'),
+    h('p', { class: 'muted' }, 'La IA mide tu grabación, decide con las skills de voz qué arreglar (ruido, graves, claridad, eses, volumen) y revisa el resultado. La sincronía con las animaciones no cambia.'),
+    ab, info, pick, hint,
+    h('button', { class: 'primary', onclick: go1 }, v ? '↻ Mejorar otra vez' : '✨ Mejorar mi voz con IA'),
+    auto,
+    v ? h('button', { class: 'link', onclick: restore }, '↺ Volver a la grabación original') : null,
+    h('details', { class: 'help' }, h('summary', {}, 'Más opciones'),
+      h('div', { class: 'col' }, h('button', { class: 'ghost', onclick: () => apply('Limpiando la voz en el celular…', EN.quickClean) }, '📱 Limpieza rápida (sin IA)')),
+      elBox, pcBox));
 }
 
 // ── video ──
@@ -906,7 +968,7 @@ function skillsView() {
   const toggle = async (id, on) => {
     const cur = new Set(SKILLS.map((s) => s.id).filter((x) => isOn(c, x)));
     on ? cur.add(id) : cur.delete(id);
-    S.data.settings.skills = [...cur]; S.data.settings.skillsSeen = true; await save();
+    S.data.settings.skills = [...cur]; S.data.settings.skillsSeen = SKILLS_BATCH; await save();
   };
   return h('section', {}, h('h2', {}, 'Skills profesionales'),
     h('p', { class: 'muted' }, 'Reglas que la IA sigue en cada etapa. Todas vienen integradas y funcionan con tu FreeLLMAPI.'),
@@ -1026,7 +1088,7 @@ function settingsView() {
     h('div', { class: 'card' }, h('h3', {}, 'Conectar motor de IA'), h('p', { class: 'muted' }, `Ahora: ${where}`),
       opt('#/ajustes/nube', '☁', 'Mi servidor (automático)', c.cloud ? `Creado con ${c.cloud.email}. Aliméntalo con tus claves gratis.` : 'Se crea con tu correo: dirección y clave propias.', CL.isCloud(c.baseUrl)),
       opt('#/ajustes/pc', '💻', 'Mi PC con FreeLLMAPI', 'Escanea el QR de ReelForge en la PC o búscala en tu Wi-Fi.', !!c.pc),
-      opt('#/ajustes/manual', '✍', 'Dirección y clave a mano', 'Un FreeLLMAPI propio, un túnel o cualquier API compatible.', c.baseUrl && !c.pc && !CL.isCloud(c.baseUrl)),
+      opt('#/ajustes/manual', '🔌', 'IP y clave API', 'Escribe la IP de tu PC y la clave de FreeLLMAPI. Funciona en la web y en la app; también con un servidor propio o un túnel.', c.baseUrl && !c.pc && !CL.isCloud(c.baseUrl)),
       opt('#/ajustes/guia', '📖', 'Guía con imágenes', 'Cómo obtener la clave y alimentar las API paso a paso.'),
       c.baseUrl ? h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => testNow(out) }, 'Probar conexión'),
         h('button', { class: 'primary', onclick: async () => {
@@ -1048,7 +1110,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.4 · código abierto'));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.5 · código abierto'));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.
@@ -1129,12 +1191,11 @@ function pcView() {
     toast(`✔ Conectado a ${r.pc || 'tu PC'}`);
     route();
   };
-  const httpsWeb = !native() && location.protocol === 'https:';
   return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Mi PC')),
     c.pc ? h('div', { class: 'card' }, h('p', { class: 'ok' }, `✔ Conectado a ${c.pc.pc || c.pc.host}`), h('p', { class: 'fine' }, `Dirección ${c.baseUrl} · clave ${mask(c.apiKey)}`),
       h('button', { class: 'ghost small', onclick: () => testNow(out) }, 'Probar'), out) : null,
-    httpsWeb ? h('div', { class: 'note warn' }, 'Desde la página web (https) el navegador no deja hablar con la PC por la red local. Usa la app de Android, o «Mi servidor» en la nube.') : null,
-    h('div', { class: 'card' }, h('h3', {}, '1 · En la PC'),
+    native() ? null : ipCard(),
+    h('div', { class: 'card' }, h('h3', {}, native() ? '1 · En la PC' : 'O con un código · 1 · En la PC'),
       h('ol', { class: 'steps' },
         h('li', {}, 'Abre ReelForge en la PC › Configuración › IA generativa. Si FreeLLMAPI no está encendido, toca «Encender».'),
         h('li', {}, 'Toca «📱 Conectar celular». Aparece un código QR, un código de 6 dígitos y la dirección.'),
@@ -1166,26 +1227,61 @@ function pcView() {
     h('p', { class: 'fine' }, 'Fuera de casa la PC no se alcanza: para eso usa «Mi servidor» en la nube, o un túnel (ver la guía).'));
 }
 
+// «IP + clave»: the same on the web page and in the app.
+async function connectIp(address, key) {
+  const r = await LLM.connect(address, key);
+  const host = new URL(r.baseUrl).host;
+  const relay = host.endsWith(`:${PR.RELAY_PORT}`) ? await PR.hello(host, 4000) : null; // ReelForge on the PC: it also improves voices
+  await useEngine(r.baseUrl, key, relay ? { pc: { host, pc: relay.pc, at: Date.now() } } : {});
+  return { ...r, pc: relay?.pc };
+}
+
+function ipCard() {
+  const c = cfg();
+  const url = h('input', { value: c.baseUrl ? c.baseUrl.replace(/^http:\/\//, '').replace(/\/v1$/, '') : '', placeholder: '192.168.1.50', autocapitalize: 'none', autocomplete: 'off', inputmode: 'url' });
+  const key = h('input', { type: 'password', value: c.apiKey, placeholder: 'freellmapi-…', autocomplete: 'off' });
+  const out = h('p', { class: 'muted' });
+  const doIt = async () => {
+    if (!key.value.trim()) return toast('Pega la clave de FreeLLMAPI.', 'err');
+    out.textContent = '';
+    const r = await busy('Conectando con FreeLLMAPI…', async (log) => {
+      if (web443()) log('Si el navegador pregunta por tu red local, toca «Permitir».');
+      return connectIp(url.value, key.value.trim());
+    });
+    if (!r) return;
+    toast(`✔ Conectado a ${r.pc || r.baseUrl}`);
+    route();
+  };
+  return h('div', { class: 'card' }, h('h3', {}, '🔌 IP y clave API'),
+    h('p', { class: 'muted' }, 'Usa el FreeLLMAPI de tu PC desde esta página o desde la app.'),
+    field('IP de la PC o dirección del servidor', url), field('Clave API de FreeLLMAPI', key),
+    h('button', { class: 'link', onclick: () => { key.type = key.type === 'password' ? 'text' : 'password'; } }, 'Mostrar / ocultar clave'),
+    h('button', { class: 'primary big', onclick: doIt }, 'Conectar'), out,
+    h('details', { class: 'help' }, h('summary', {}, '¿Dónde están la IP y la clave?'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'En la PC abre ReelForge › Configuración › IA generativa y toca «📱 Conectar celular». Déjalo encendido.'),
+        h('li', {}, 'Ahí mismo, en «Para la página web», copia la IP y la clave.'),
+        h('li', {}, 'Si abres esta página en la misma PC, usa 127.0.0.1 como IP.'),
+        web443() ? h('li', {}, 'Usa Chrome o Edge actualizado. La primera vez pregunta si la página puede conectarse a tu red local: toca «Permitir». Safari y Firefox no lo dejan.') : null)));
+}
+const web443 = () => !native() && location.protocol === 'https:';
+
 function manualView() {
   const c = cfg();
-  const url = h('input', { value: c.baseUrl, placeholder: '192.168.1.50:31415  o  https://mi-servidor.com/v1', autocapitalize: 'none', inputmode: 'url' });
-  const key = h('input', { type: 'password', value: c.apiKey, placeholder: 'Clave (freellmapi-… o la de tu API)', autocomplete: 'off' });
   const model = h('input', { value: c.model, placeholder: 'auto  (o varios separados por coma)', autocapitalize: 'none' });
   const timeout = h('input', { type: 'number', min: 30, max: 600, value: c.timeout });
   const out = h('p', { class: 'muted' });
   const store = async () => {
-    let baseUrl;
-    try { baseUrl = LLM.normalizeUrl(url.value); } catch { toast('La dirección del servidor no es válida.', 'err'); return false; }
-    S.data.settings = { ...S.data.settings, baseUrl, apiKey: key.value.trim(), model: model.value.trim() || 'auto', timeout: Math.max(30, Math.min(600, Number(timeout.value) || 150)) };
-    delete S.data.settings.pc;
-    url.value = baseUrl; await save(); toast('Guardado'); return true;
+    S.data.settings = { ...S.data.settings, model: model.value.trim() || 'auto', timeout: Math.max(30, Math.min(600, Number(timeout.value) || 150)) };
+    await save(); toast('Guardado'); return true;
   };
-  return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'A mano')),
-    h('div', { class: 'card' },
-      field('Dirección del servidor', url), field('Clave', key),
-      h('button', { class: 'link', onclick: () => { key.type = key.type === 'password' ? 'text' : 'password'; } }, 'Mostrar / ocultar clave'),
+  return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'IP y clave')),
+    c.baseUrl ? h('p', { class: 'ok' }, `Motor actual: ${c.pc?.pc ? `${c.pc.pc} · ` : ''}${c.baseUrl} · clave ${mask(c.apiKey)}`) : null,
+    ipCard(),
+    h('p', { class: 'fine' }, 'También sirve un servidor propio o un túnel: pega su dirección https:// completa.'),
+    h('div', { class: 'card' }, h('h3', {}, 'Modelos'),
       field('Modelos', model), field('Espera máxima por respuesta (s)', timeout),
-      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: async () => { if (await store()) testNow(out); } }, 'Probar conexión'), h('button', { class: 'primary', onclick: store }, 'Guardar')),
+      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: async () => { if (await store()) testNow(out); } }, 'Probar el motor'), h('button', { class: 'primary', onclick: store }, 'Guardar')),
       out),
     h('p', { class: 'fine' }, '¿No sabes qué poner? Abre la ', h('a', { href: '#/ajustes/guia' }, 'guía con imágenes'), '.'));
 }
@@ -1197,7 +1293,7 @@ function guideView() {
       h('ul', {},
         h('li', {}, h('b', {}, '☁ Mi servidor: '), 'lo más fácil. Ya se creó con tu correo; sólo pégale una o más claves gratis. Funciona en cualquier lugar.'),
         h('li', {}, h('b', {}, '💻 Mi PC: '), 'usa el FreeLLMAPI de tu computadora (con todas sus claves). Funciona en la misma Wi-Fi.'),
-        h('li', {}, h('b', {}, '✍ A mano: '), 'para un FreeLLMAPI en un servidor propio o publicado con un túnel.'))),
+        h('li', {}, h('b', {}, '🔌 IP y clave API: '), 'escribes la IP de tu PC y la clave. Sirve en la página web (Chrome o Edge) y en la app, y también para un servidor propio o un túnel.'))),
     h('details', { class: 'card help', open: true }, h('summary', {}, '☁ Alimentar Mi servidor'),
       h('p', {}, 'En Ajustes › Mi servidor verás tu dirección, tu clave y la lista de proveedores. Para cada uno: «Obtener clave» › crea la clave › cópiala › pégala › «Guardar». La app la comprueba al momento.'),
       fig('rf-servidor.webp', 'Mi servidor: (1) tu dirección y tu clave, generadas con tu correo; (2) «Obtener clave» abre la página del proveedor; (3) pega la clave y toca «Guardar».'),
@@ -1215,10 +1311,16 @@ function guideView() {
       h('ol', { class: 'steps', start: 5 }, h('li', {}, 'No tienes que copiarla a mano: en ReelForge de la PC toca «📱 Conectar celular» y en el teléfono «Mi PC › Escanear QR». La app recibe la dirección y la clave sola.')),
       fig('rf-conectar-pc.webp', 'ReelForge en la PC › «📱 Conectar celular»: (1) QR para escanear, (2) código de 6 dígitos, (3) dirección en tu Wi-Fi.'),
       h('button', { class: 'primary', onclick: () => go('#/ajustes/pc') }, 'Conectar con mi PC')),
+    h('details', { class: 'card help' }, h('summary', {}, '🔌 Conectar la página web con tu PC (IP y clave)'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'En la PC: ReelForge › Configuración › IA generativa › «📱 Conectar celular». En «Para la página web» están la IP y el botón para copiar la clave.'),
+        h('li', {}, 'En la página: Ajustes › IP y clave API. Pega las dos y toca «Conectar». En la misma PC usa 127.0.0.1.'),
+        h('li', {}, 'Chrome y Edge preguntan una vez si la página puede conectarse a tu red local: toca «Permitir». Safari y Firefox no lo dejan; ahí usa «Mi servidor» o la app de Android.')),
+      h('button', { class: 'primary', onclick: () => go('#/ajustes/manual') }, 'Escribir IP y clave')),
     h('details', { class: 'card help' }, h('summary', {}, '🌐 Usar la PC fuera de casa (túnel)'),
       h('p', {}, 'FreeLLMAPI escucha sólo en la PC. Para llegar desde datos móviles, publícalo con un túnel HTTPS:'),
       h('pre', {}, 'cloudflared tunnel --url http://127.0.0.1:31415'),
-      h('p', {}, 'Copia la dirección https://….trycloudflare.com que aparece y ponla en «A mano» con tu clave freellmapi-. También sirve Tailscale (la IP 100.x de tu PC). Cuida esa dirección: quien tenga la clave puede usar tu servidor.'),
+      h('p', {}, 'Copia la dirección https://….trycloudflare.com que aparece y ponla en «IP y clave API» con tu clave freellmapi-. También sirve Tailscale (la IP 100.x de tu PC). Cuida esa dirección: quien tenga la clave puede usar tu servidor.'),
       ext('https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/', 'Instrucciones de Cloudflare Tunnel')));
 }
 

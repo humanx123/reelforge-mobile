@@ -1,5 +1,7 @@
 // Professional skills built into the app. Each one is a short set of rules that goes into the prompt of
 // the stage it belongs to (script, hook, scenes or publishing). Every account can switch each one on or off.
+import { VOICE_SKILLS } from './voicelab/lab.js';
+
 export const SKILLS = [
   {
     id: 'guion-viral', stage: 'guion', name: 'Guion viral', icon: '✍️',
@@ -100,13 +102,16 @@ export const SKILLS = [
     rules: `- Propón una pregunta concreta que se pueda responder en una línea.
 - Escribe un comentario fijado que añada un dato extra o la fuente, en una o dos frases.`,
   },
+  ...VOICE_SKILLS,
 ];
 
-export const STAGES = { guion: 'Guion', hook: 'Gancho', escenas: 'Escenas', publicar: 'Publicar' };
+export const STAGES = { guion: 'Guion', hook: 'Gancho', escenas: 'Escenas', voz: 'Voz', publicar: 'Publicar' };
 
 // Skills added after the user chose theirs start switched on: the saved list only speaks for the ones it knew.
-const ADDED = ['direccion-camara', 'puesta-en-escena'];
-export const isOn = (settings, id) => !settings.skills || settings.skills.includes(id) || (!settings.skillsSeen && ADDED.includes(id));
+// The number is the batch each one came in; `skillsSeen` keeps the last batch the person has already reviewed (true = 1).
+const ADDED = { 'direccion-camara': 1, 'puesta-en-escena': 1, 'ingeniero-voz': 2, 'voz-redes': 2, 'voz-natural': 2 };
+export const SKILLS_BATCH = 2;
+export const isOn = (settings, id) => !settings.skills || settings.skills.includes(id) || (Number(settings.skillsSeen) || 0) < (ADDED[id] || 0);
 export const enabledSkills = (settings) => SKILLS.filter((s) => isOn(settings, s.id));
 
 export function skillBlock(settings, stage) {

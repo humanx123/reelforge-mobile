@@ -4,6 +4,7 @@
 //    (quitar ruido / quitar eco, sin internet) o el ElevenLabs configurado en la PC (aislar voz /
 //    pasar a tu voz de ElevenLabs). Las claves de ElevenLabs se quedan en la PC: aquí sólo viaja el audio.
 import { CapacitorHttp, Capacitor } from '@capacitor/core';
+import { lan } from './net.js';
 
 export const PC_METHODS = [
   ['isolate', '💻 IA local · quitar ruido y fondo'],
@@ -24,7 +25,7 @@ async function req(url, { method = 'GET', body, key, ms = 8000 } = {}) {
   const c = new AbortController();
   const t = setTimeout(() => c.abort(), ms);
   try {
-    const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: c.signal });
+    const r = await fetch(url, { ...lan(url), method, headers, body: body ? JSON.stringify(body) : undefined, signal: c.signal });
     return { status: r.status, data: await r.json().catch(() => ({})) };
   } finally { clearTimeout(t); }
 }
@@ -75,9 +76,34 @@ export async function quickClean(blob) {
   return { blob: wav(d, rate), label: 'Limpieza rápida en el celular', warnings: [], attribution: 'filtros del celular (sin IA)' };
 }
 
+// 🎚 The AI voice studio: measures, the AI decides with the voice skills, and this device applies it (voice.worker.js).
+// `ask(prompt)` → JSON from the person's AI, or null to work with the fixed rules.
+export async function studio(blob, { ask = null, log = () => {}, seconds = 0, ...opts } = {}) {
+  const buf = await decode(blob, 48000);
+  // Same length as the original take, also when another engine returned a few milliseconds more or less.
+  const samples = new Float32Array(seconds ? Math.round(seconds * buf.sampleRate) : buf.length);
+  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0, n = Math.min(d.length, samples.length); i < n; i++) samples[i] += d[i] / buf.numberOfChannels; }
+  const w = new Worker(new URL('./voice.worker.js', import.meta.url), { type: 'module' });
+  try {
+    const r = await new Promise((res, rej) => {
+      w.onerror = (e) => rej(new Error(e.message || 'Este teléfono no pudo abrir el estudio de voz.'));
+      w.onmessage = async ({ data: d }) => {
+        if (d.type === 'log') log(d.text);
+        else if (d.type === 'done') res(d.result);
+        else if (d.type === 'error') rej(new Error(d.error));
+        else if (d.type === 'ask') {
+          try { w.postMessage({ type: 'answer', value: await ask(d.prompt) }); } catch (e) { w.postMessage({ type: 'answer', error: e.message || String(e) }); }
+        }
+      };
+      w.postMessage({ type: 'run', samples, rate: buf.sampleRate, ai: !!ask, opts, model: new URL('voz/dfn3.bin', document.baseURI).href }, [samples.buffer]);
+    });
+    return { ...r, samples: undefined, duration: r.samples.length / buf.sampleRate, blob: wav(r.samples, buf.sampleRate) };
+  } finally { w.terminate(); }
+}
+
 // Any recording or download as plain samples. The offline context needs no closing and does not touch the speaker.
-export async function decode(blob) {
-  return new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer());
+export async function decode(blob, rate = 44100) {
+  return new OfflineAudioContext(1, 1, rate).decodeAudioData(await blob.arrayBuffer());
 }
 
 export function wav(samples, rate) {

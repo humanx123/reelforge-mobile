@@ -1,5 +1,7 @@
 // FreeLLMAPI (or any OpenAI-compatible server) as the engine. Each account brings its own address and key.
 // In the Android app requests go through the native HTTP layer (CapacitorHttp), so the server needs no CORS.
+import { candidates, lan, blocked, lanDenied } from './net.js';
+
 export const POWERS = {
   rapida: { label: 'Rápida', reviews: 0, hooks: 1 },
   alta: { label: 'Alta', reviews: 1, hooks: 3 },
@@ -62,7 +64,7 @@ export async function complete(cfg, prompt, { signal, log = () => {}, temperatur
     const tm = withTimeout((cfg.timeout || 150) * 1000, signal);
     try {
       const r = await fetch(`${cfg.baseUrl}/chat/completions`, {
-        method: 'POST', headers: headers(cfg), signal: tm.signal,
+        method: 'POST', headers: headers(cfg), signal: tm.signal, ...lan(cfg.baseUrl),
         body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature }),
       });
       const text = await r.text();
@@ -104,11 +106,30 @@ export async function askJson(cfg, prompt, opts = {}) {
 export async function listModels(cfg) {
   const tm = withTimeout(12000);
   try {
-    const r = await fetch(`${cfg.baseUrl}/models`, { headers: headers(cfg), signal: tm.signal });
+    const r = await fetch(`${cfg.baseUrl}/models`, { headers: headers(cfg), signal: tm.signal, ...lan(cfg.baseUrl) });
     if (r.status === 401 || r.status === 403) throw new Error('La clave no es válida.');
     if (!r.ok) throw new Error(`El servidor respondió ${r.status}.`);
     return ((await r.json()).data || []).filter((m) => m.id);
   } finally { tm.done(); }
+}
+
+// «IP + clave»: tries each address the typed one can mean and returns the first that accepts the key.
+export async function connect(input, apiKey) {
+  let list;
+  try { list = candidates(input); } catch { list = []; }
+  if (!list.length) throw new Error('Escribe la dirección, por ejemplo 192.168.1.50');
+  const no = blocked(list[0]);
+  if (no) throw new Error(no);
+  for (const baseUrl of list) {
+    const tm = withTimeout(20000); // the first time the browser waits for the person to accept its permission
+    let r;
+    try { r = await fetch(`${baseUrl}/models`, { headers: headers({ apiKey }), signal: tm.signal, ...lan(baseUrl) }); } catch { continue; } finally { tm.done(); }
+    if (r.status === 401 || r.status === 403) throw new Error('Encontré el servidor, pero la clave no es válida. Cópiala otra vez.');
+    const j = r.ok ? await r.json().catch(() => null) : null;
+    if (Array.isArray(j?.data)) return { baseUrl, models: j.data.length };
+  }
+  if (await lanDenied(list[0])) throw new Error('El navegador tiene bloqueado el acceso a tu red local. Toca el icono junto a la dirección de la página › Configuración del sitio › Acceso a la red local › Permitir, y recarga.');
+  throw new Error('No hay respuesta en esa dirección. En la PC abre ReelForge › Configuración › IA generativa › «📱 Conectar celular» y déjalo encendido; los dos aparatos deben estar en la misma Wi-Fi.');
 }
 
 // The strongest models the server has available, best first, ending in "auto" as the safety net.

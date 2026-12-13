@@ -242,3 +242,12 @@ input.code { font-size: 26px; letter-spacing: .3em; text-align: center; font-wei
 .dsel span { font-size: 12px; color: var(--muted); }
 .dsel select { padding: 8px 10px; font-size: 13px; min-width: 0; width: 100%; }
 .ghost.on { border-color: var(--accent); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* 🎚 Estudio de voz */
+.vwhy { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.vwhy ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+.vrows { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+.vrows th { text-align: left; color: var(--muted); font-weight: 600; }
+.vrows th, .vrows td { padding: 5px 6px 5px 0; border-bottom: 1px solid var(--line); }
+.check { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; font-size: 14px; }
+.check input { width: 20px; height: 20px; flex: none; }

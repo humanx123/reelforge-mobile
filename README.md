@@ -17,7 +17,10 @@ Es la versión móvil de [ReelForge](https://github.com/humanx123/reelforge).
    - **🗣 ElevenLabs con tu propia clave**: la IA lee el guion con la voz que elijas. Cada escena entra con su frase.
    - **Sólo con el texto**: el teleprompter sencillo, sin video.
    - **🎯 Sincronía**: si una escena entra antes o después, la ajustas en pasos de 0.1 s.
-   - **✨ Mejorar la voz**: limpieza rápida en el propio celular (filtros, sin IA), o con tu clave de ElevenLabs: aislar la voz o pasarla a otra. Con tu PC conectada, también IA local para quitar ruido, fondo y eco.
+   - **✨ Mejorar mi voz con IA**: al terminar de grabar, tu IA lee las mediciones de la toma (ruido, graves, claridad, eses, volumen) y decide los arreglos con las skills *Ingeniero de voz*, *Voz para redes* y *Voz natural*. Después compara el antes y el después, y corrige una vez si hace falta. Te dice qué cambió y puedes oír A/B o volver a la original.
+     - El ruido lo quita **DeepFilterNet3 dentro del propio aparato**, gratis y sin subir tu voz. Si prefieres, elige **ElevenLabs** (gasta créditos de tu cuenta) o **tu PC**.
+     - A la IA sólo le llegan las mediciones y el guion, nunca el audio. Si no responde, se aplican los criterios fijos de las skills y la app lo avisa.
+     - La duración no cambia, así que las animaciones siguen sincronizadas.
    - La grabación original se conserva: comparas **A/B** y puedes volver a ella. El resultado es automático, así que escúchalo antes de usarlo.
 4. **Video**: exporta un MP4 vertical de 1080×1920 a 30 fps, con tu voz y una música ambiental original. Lo guarda o lo comparte directo a YouTube, Instagram, TikTok o Facebook.
 5. **Publicar**: genera título, descripción, hashtags y un comentario fijado, con un texto distinto para cada red.
@@ -56,7 +59,9 @@ Cada una se puede activar o desactivar en la pestaña **Skills**:
 
 ### Otras formas de conectar el motor
 - **Con tu PC (FreeLLMAPI de ReelForge escritorio)**: en el escritorio abre **📱 Conectar celular**. En la app ve a **Ajustes › Conectar con mi PC** y escanea el QR, busca por Wi-Fi o escribe la dirección y el código de 6 dígitos. La app recibe sola la dirección y la clave.
-- **Manual**: escribe la dirección y la clave de cualquier FreeLLMAPI, por ejemplo uno publicado con un túnel HTTPS (`cloudflared tunnel --url http://127.0.0.1:31415`).
+- **IP y clave API**, en la app y en la [página web](https://humanx123.github.io/reelforge-mobile/): escribe la IP de tu PC y la clave de FreeLLMAPI. Las dos se copian en ReelForge de Windows › *📱 Conectar celular › Para la página web*. En la misma PC usa `127.0.0.1`.
+  - En la web hace falta **Chrome o Edge 142 o más nuevo**: pregunta una vez si la página puede conectarse a tu red local, y hay que tocar *Permitir*. Safari y Firefox no dejan que una página https hable con tu PC.
+  - También acepta un servidor propio o un túnel HTTPS (`cloudflared tunnel --url http://127.0.0.1:31415`).
 - La app de Android habla por la capa HTTP nativa, así que no hace falta configurar CORS. En iPhone (PWA) el servidor debe permitir CORS desde `https://humanx123.github.io`.
 
 ## Voz con ElevenLabs
@@ -74,6 +79,8 @@ La clave se guarda cifrada en el teléfono y sólo se envía a ElevenLabs. Cada 
   - Para exportar video hace falta iOS 17 o más reciente.
 
 ## Créditos de la mejora de voz
+La limpieza de ruido usa [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) de Hendrik Schröter (MIT o Apache-2.0), compilado a WebAssembly (`src/voicelab/df.wasm`, modelo en `public/voz/dfn3.bin`) con los umbrales ajustados para no tocar una voz que ya viene limpia.
+
 La IA local corre en la PC con la skill [voice-enhance](https://github.com/kajisho5/voice-enhance-skill) de kajisho5 (MIT) y [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) de Hendrik Schröter (MIT o Apache-2.0). Necesita ReelForge escritorio 0.3.0 o posterior.
 
 ## Desarrollo

@@ -2,6 +2,7 @@
 // forwards to the PC's FreeLLMAPI. The phone finds it (QR, Wi-Fi scan or typed address), sends the 6-digit
 // code shown on the PC and receives the address and FreeLLMAPI's key.
 import { CapacitorHttp, Capacitor } from '@capacitor/core';
+import { lan } from './net.js';
 export const RELAY_PORT = 31416;
 
 // reelforge://pair?h=192.168.1.50:31416,10.0.0.4:31416&c=123456
@@ -29,7 +30,7 @@ async function quick(url, { method = 'GET', body, ms = 1200 } = {}) {
   const c = new AbortController();
   const t = setTimeout(() => c.abort(), ms);
   try {
-    const r = await fetch(url, { method, signal: c.signal, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(url, { method, signal: c.signal, ...lan(url), headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
     return { status: r.status, data: await r.json().catch(() => ({})) };
   } finally { clearTimeout(t); }
 }

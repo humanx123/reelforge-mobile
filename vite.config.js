@@ -8,6 +8,7 @@ function devKey() {
 }
 export default defineConfig({
   base: './',
+  worker: { format: 'es' },
   build: { target: 'es2022', outDir: 'dist', assetsInlineLimit: 0 },
   server: {
     proxy: {
