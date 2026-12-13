@@ -1,6 +1,7 @@
 // Draws one frame of a reel on a 1080×1920 canvas at time t. It is a pure function of (project, t), so the same
 // code drives the live preview and the frame-by-frame export. Every visual is original, simple geometry.
 import { ICONS } from './icons.js';
+import { LOOKS, resolve, enterScene, paintInk, onColor } from './looks.js';
 
 export const W = 1080;
 export const H = 1920;
@@ -14,6 +15,9 @@ export const THEMES = {
 };
 const MOOD = { alerta: '#ff3b3b', calma: '#38bdf8', positivo: '#22c55e' };
 const FONT = 'system-ui, -apple-system, Roboto, "Segoe UI", sans-serif';
+
+// Style of the frame being drawn. drawFrame sets it before anything is painted, so a frame stays a pure function.
+let A = { look: LOOKS.limpio, ink: 'glow', th: null, t: 0 };
 
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = (x) => 1 - Math.pow(1 - clamp(x), 3);
@@ -78,36 +82,64 @@ function prepareIcon(name) {
   return parts;
 }
 
+let tiny;
 function drawIcon(ctx, name, cx, cy, size, p, color, glow = true) {
+  if (size < 2) return;
+  if (A.ink === 'pixel') {
+    // Drawn on a tiny canvas and enlarged without smoothing: real pixels, whatever the size.
+    const n = Math.max(22, Math.round(size / 11));
+    tiny ||= document.createElement('canvas');
+    tiny.width = tiny.height = n;
+    const c = tiny.getContext('2d', { willReadFrequently: true });
+    strokesOf(c, name, n / 2, n / 2, n, p, color, false);
+    const d = c.getImageData(0, 0, n, n);
+    for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 96 ? 255 : 0;
+    c.putImageData(d, 0, 0);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tiny, cx - size / 2, cy - size / 2, size, size);
+    ctx.restore();
+    return;
+  }
+  strokesOf(ctx, name, cx, cy, size, p, color, glow);
+}
+function strokesOf(ctx, name, cx, cy, size, p, color, glow) {
   const parts = prepareIcon(name);
   const strokes = parts.filter((x) => !x.fill);
   ctx.save();
   ctx.translate(cx - size / 2, cy - size / 2);
   ctx.scale(size / 200, size / 200);
-  ctx.lineWidth = 7;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = 28; }
-  strokes.forEach((s, i) => {
-    // Strokes draw one after another, slightly overlapped.
-    const sp = clamp(p * (strokes.length * 0.6 + 0.4) - i * 0.6);
-    if (sp <= 0) return;
-    ctx.setLineDash([s.len * sp, s.len + 1]);
-    ctx.stroke(s.path);
-  });
-  ctx.setLineDash([]);
-  const fp = clamp((p - 0.75) / 0.25);
-  if (fp > 0) {
-    ctx.globalAlpha *= fp;
-    for (const f of parts.filter((x) => x.fill)) ctx.fill(f.path);
-  }
+  let extra = 0;
+  const set = (c, x) => { ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = Math.max(1.5, 7 + x); extra = x; };
+  paintInk(ctx, A.ink, color, A.th, A.t, set, () => {
+    strokes.forEach((s, i) => {
+      // Strokes draw one after another, slightly overlapped.
+      const sp = clamp(p * (strokes.length * 0.6 + 0.4) - i * 0.6);
+      if (sp <= 0) return;
+      ctx.setLineDash([s.len * sp, s.len + 1]);
+      ctx.stroke(s.path);
+    });
+    ctx.setLineDash([]);
+    const fp = clamp((p - 0.75) / 0.25);
+    if (fp > 0) {
+      ctx.globalAlpha *= fp;
+      for (const f of parts.filter((x) => x.fill)) { ctx.fill(f.path); if (extra > 4) ctx.stroke(f.path); }
+    }
+  }, { glow });
   ctx.restore();
 }
 
 // ── text ──
-function font(size, weight = 800) { return `${weight} ${size}px ${FONT}`; }
+function font(size, weight = 800) { return `${A.look.weight && weight > 600 ? A.look.weight : weight} ${size}px ${A.look.font || FONT}`; }
+const up = (s) => (A.look.lower ? String(s || '') : String(s || '').toUpperCase());
+// One line of text in the ink of the style.
+function inkText(ctx, text, x, y, size, color) {
+  let extra = 0;
+  paintInk(ctx, A.ink, color, A.th, A.t, (c, e) => { ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineWidth = e; ctx.lineJoin = 'round'; extra = e; },
+    () => { if (extra > 0.5) ctx.strokeText(text, x, y); ctx.fillText(text, x, y); }, { text: true, k: size / 110 });
+}
 function wrap(ctx, text, maxW) {
   const lines = [];
   let line = '';
@@ -122,24 +154,22 @@ function fitText(ctx, text, maxW, maxLines, size, minSize, weight = 900) {
   for (let s = size; s >= minSize; s -= 4) {
     ctx.font = font(s, weight);
     const lines = wrap(ctx, text, maxW);
-    if (lines.length <= maxLines) return { lines, size: s };
+    if (lines.length <= maxLines && lines.every((l) => ctx.measureText(l).width <= maxW)) return { lines, size: s };
   }
   ctx.font = font(minSize, weight);
   return { lines: wrap(ctx, text, maxW).slice(0, maxLines), size: minSize };
 }
 function headline(ctx, text, y, color, p, { size = 104, maxLines = 3 } = {}) {
   if (!text) return;
-  const { lines, size: s } = fitText(ctx, text.toUpperCase(), 920, maxLines, size, 60);
+  const { lines, size: s } = fitText(ctx, up(text), 920, maxLines, size * (A.look.big || 1), 48);
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  const base = ctx.globalAlpha;
   lines.forEach((l, i) => {
     const lp = ease(prog(p, i * 0.12, 0.6));
-    ctx.globalAlpha = lp;
-    ctx.fillStyle = color;
-    ctx.shadowColor = color === '#ffffff' ? 'rgba(0,0,0,.6)' : color;
-    ctx.shadowBlur = color === '#ffffff' ? 12 : 30;
-    ctx.fillText(l, W / 2, y + i * s * 1.02 + (1 - lp) * 40);
+    ctx.globalAlpha = base * lp;
+    inkText(ctx, l, W / 2, y + i * s * 1.02 + (1 - lp) * 40, s, color);
   });
   ctx.restore();
   return y + lines.length * s * 1.02;
@@ -206,23 +236,25 @@ function counterText(value, p) {
 }
 
 function drawScene(ctx, sc, lt, dur, th, opts) {
-  const color = MOOD[sc.mood] || th.accent;
+  const T = th.text;
+  // Styles with their own palette keep it: only an alert changes color.
+  const color = (th.own && sc.mood !== 'alerta' ? '' : MOOD[sc.mood]) || th.accent;
   const enter = ease(prog(lt, 0, 0.5));
   const pulse = 1 + 0.025 * Math.sin(lt * 3);
   switch (sc.kind) {
     case 'hook': {
       const s = 430 * back(prog(lt, 0, 0.7)) * pulse;
       drawIcon(ctx, sc.icon, W / 2, 560, s, prog(lt, 0.05, 1.1), color);
-      headline(ctx, sc.headline || sc.keyword || sc.text, 930, color, lt, { size: 120 });
+      headline(ctx, sc.headline || sc.keyword || sc.text, 930, A.ink === 'outline' ? T : color, lt, { size: 120 });
       break;
     }
     case 'stat': {
       const p = prog(lt, 0.15, 1.2);
       ctx.save();
       ctx.lineWidth = 18;
-      ctx.strokeStyle = 'rgba(255,255,255,.08)';
+      ctx.strokeStyle = th.panel;
       ctx.beginPath(); ctx.arc(W / 2, 600, 300, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 30; ctx.lineCap = 'round';
+      ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = th.light ? 0 : 30; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.arc(W / 2, 600, 300, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ease(p)); ctx.stroke();
       ctx.restore();
       ctx.save();
@@ -230,31 +262,30 @@ function drawScene(ctx, sc, lt, dur, th, opts) {
       const txt = counterText(sc.value, p);
       const { size } = fitText(ctx, txt, 500, 1, 220, 90, 900);
       ctx.font = font(size, 900);
-      ctx.fillStyle = '#fff'; ctx.shadowColor = color; ctx.shadowBlur = 40;
-      ctx.globalAlpha = enter;
-      ctx.fillText(txt, W / 2, 600);
+      ctx.globalAlpha *= enter;
+      inkText(ctx, txt, W / 2, 600, size, T);
       ctx.restore();
-      headline(ctx, sc.label || sc.headline, 1010, '#ffffff', lt - 0.4, { size: 76, maxLines: 2 });
+      headline(ctx, sc.label || sc.headline, 1010, T, lt - 0.4, { size: 76, maxLines: 2 });
       break;
     }
     case 'compare': {
-      const cols = [[sc.a, W / 2 - 230, '#ffffff'], [sc.b, W / 2 + 230, color]];
+      const cols = [[sc.a, W / 2 - 230, T], [sc.b, W / 2 + 230, color]];
       cols.forEach(([it, x, c], i) => {
         const p0 = prog(lt, i * 0.2, 0.8);
         drawIcon(ctx, it.icon, x, 330, 170, p0, c, i === 1);
         const bh = 360, by = 470;
         ctx.save();
-        ctx.globalAlpha = ease(p0);
-        pill(ctx, x - 55, by, 110, bh, 'rgba(255,255,255,.08)');
+        ctx.globalAlpha *= ease(p0);
+        pill(ctx, x - 55, by, 110, bh, th.panel);
         const lv = bh * (it.level / 100) * ease(prog(lt, 0.4 + i * 0.2, 1));
-        ctx.beginPath(); ctx.roundRect(x - 55, by + bh - lv, 110, lv, 26); ctx.fillStyle = c; ctx.shadowColor = c; ctx.shadowBlur = i ? 30 : 0; ctx.fill();
+        ctx.beginPath(); ctx.roundRect(x - 55, by + bh - lv, 110, lv, 26); ctx.fillStyle = c; ctx.shadowColor = c; ctx.shadowBlur = i && !th.light ? 30 : 0; ctx.fill();
         ctx.shadowBlur = 0;
-        ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = font(48, 800);
-        wrap(ctx, it.label.toUpperCase(), 380).slice(0, 2).forEach((l, j) => ctx.fillText(l, x, by + bh + 70 + j * 54));
+        ctx.textAlign = 'center'; ctx.fillStyle = T; ctx.font = font(48, 800);
+        wrap(ctx, up(it.label), 380).slice(0, 2).forEach((l, j) => ctx.fillText(l, x, by + bh + 70 + j * 54));
         ctx.restore();
       });
-      ctx.save(); ctx.globalAlpha = enter; ctx.fillStyle = th.muted; ctx.font = font(52, 800); ctx.textAlign = 'center'; ctx.fillText('vs', W / 2, 660); ctx.restore();
-      headline(ctx, sc.headline, 1095, '#ffffff', lt - 0.5, { size: 70, maxLines: 2 });
+      ctx.save(); ctx.globalAlpha *= enter; ctx.fillStyle = th.muted; ctx.font = font(52, 800); ctx.textAlign = 'center'; ctx.fillText('vs', W / 2, 660); ctx.restore();
+      headline(ctx, sc.headline, 1095, T, lt - 0.5, { size: 70, maxLines: 2 });
       break;
     }
     case 'list':
@@ -266,30 +297,30 @@ function drawScene(ctx, sc, lt, dur, th, opts) {
         const p = back(prog(lt, 0.15 + i * 0.35, 0.6));
         const y = y0 + i * gap;
         ctx.save();
-        ctx.globalAlpha = clamp(p);
+        ctx.globalAlpha *= clamp(p);
         ctx.translate(W / 2, y); ctx.scale(0.8 + 0.2 * p, 0.8 + 0.2 * p); ctx.translate(-W / 2, -y);
         const w = 760, h = 124;
-        pill(ctx, W / 2 - w / 2, y - h / 2, w, h, 'rgba(255,255,255,.07)', i === n - 1 && sc.kind === 'process' ? color : 'rgba(255,255,255,.18)');
+        pill(ctx, W / 2 - w / 2, y - h / 2, w, h, th.panel, i === n - 1 && sc.kind === 'process' ? color : th.edge);
         drawIcon(ctx, it.icon, W / 2 - w / 2 + 80, y, 78, prog(lt, 0.25 + i * 0.35, 0.7), color, false);
-        ctx.fillStyle = '#fff'; ctx.font = font(52, 800); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(fitText(ctx, it.label.toUpperCase(), 560, 1, 52, 34, 800).lines[0], W / 2 - w / 2 + 150, y + 2);
+        ctx.fillStyle = T; ctx.font = font(52, 800); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(fitText(ctx, up(it.label), 560, 1, 52, 34, 800).lines[0], W / 2 - w / 2 + 150, y + 2);
         ctx.restore();
         if (sc.kind === 'process' && i < n - 1) {
           const ap = ease(prog(lt, 0.45 + i * 0.35, 0.3));
-          ctx.save(); ctx.globalAlpha = ap; ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.lineCap = 'round';
+          ctx.save(); ctx.globalAlpha *= ap; ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.lineCap = 'round';
           ctx.beginPath(); ctx.moveTo(W / 2, y + 72); ctx.lineTo(W / 2, y + 72 + 56 * ap); ctx.moveTo(W / 2 - 18, y + 110); ctx.lineTo(W / 2, y + 128); ctx.lineTo(W / 2 + 18, y + 110); ctx.stroke(); ctx.restore();
         }
       });
-      headline(ctx, sc.headline, 1060, '#ffffff', lt - 0.8, { size: 72, maxLines: 2 });
+      headline(ctx, sc.headline, 1060, T, lt - 0.8, { size: 72, maxLines: 2 });
       break;
     }
     case 'warning': {
       const red = MOOD.alerta;
       const blink = 0.75 + 0.25 * Math.sin(lt * 6);
-      ctx.save(); ctx.globalAlpha = blink;
+      ctx.save(); ctx.globalAlpha *= blink;
       drawIcon(ctx, 'warning', W / 2, 560, 400 * back(prog(lt, 0, 0.6)), prog(lt, 0, 0.9), red);
       ctx.restore();
-      headline(ctx, sc.headline || 'OJO', 930, '#ffffff', lt - 0.3, { size: 92 });
+      headline(ctx, sc.headline || 'OJO', 930, T, lt - 0.3, { size: 92 });
       break;
     }
     case 'cta': {
@@ -301,21 +332,21 @@ function drawScene(ctx, sc, lt, dur, th, opts) {
       const lines = wrap(ctx, text, 760).slice(0, 2);
       const h = 70 + lines.length * 64, w = 880;
       ctx.translate(W / 2, 720); ctx.scale(p, p);
-      ctx.shadowColor = th.accent; ctx.shadowBlur = 40 + 20 * Math.sin(lt * 4);
+      ctx.shadowColor = th.accent; ctx.shadowBlur = th.light ? 0 : 40 + 20 * Math.sin(lt * 4);
       pill(ctx, -w / 2, -h / 2, w, h, th.accent);
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#111'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = onColor(th.accent); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       lines.forEach((l, i) => ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * 64 + 4));
       ctx.restore();
       if (opts.handle) {
-        ctx.save(); ctx.globalAlpha = ease(prog(lt, 0.6, 0.5)); ctx.fillStyle = '#fff'; ctx.font = font(54, 800); ctx.textAlign = 'center';
+        ctx.save(); ctx.globalAlpha *= ease(prog(lt, 0.6, 0.5)); ctx.fillStyle = T; ctx.font = font(54, 800); ctx.textAlign = 'center';
         ctx.fillText(opts.handle.startsWith('@') ? opts.handle : `@${opts.handle}`, W / 2, 920); ctx.restore();
       }
       break;
     }
     default: {
       drawIcon(ctx, sc.icon, W / 2, 560, 400 * back(prog(lt, 0, 0.6)) * pulse, prog(lt, 0.05, 1), color);
-      headline(ctx, sc.headline || sc.keyword, 930, '#ffffff', lt - 0.3, { size: 96 });
+      headline(ctx, sc.headline || sc.keyword, 930, T, lt - 0.3, { size: 96 });
     }
   }
 }
@@ -342,8 +373,8 @@ function subtitles(ctx, sc, lt, dur, th) {
       const on = wi < said;
       const isKw = kw.has(w.toLowerCase().replace(/[^\p{L}\p{N}%]/gu, ''));
       ctx.globalAlpha = appear * (on ? 1 : 0.38);
-      ctx.fillStyle = isKw ? th.accent : '#fff';
-      ctx.shadowColor = 'rgba(0,0,0,.85)'; ctx.shadowBlur = 14;
+      ctx.fillStyle = isKw ? th.accent : th.text;
+      if (A.ink === 'outline') { ctx.strokeStyle = '#111'; ctx.lineWidth = 14; ctx.lineJoin = 'round'; ctx.strokeText(w, x, y); } else { ctx.shadowColor = th.light ? th.bg : 'rgba(0,0,0,.85)'; ctx.shadowBlur = 14; }
       ctx.fillText(w, x, y);
       x += ctx.measureText(w).width + space;
       wi++;
@@ -354,15 +385,19 @@ function subtitles(ctx, sc, lt, dur, th) {
 }
 
 export function drawFrame(ctx, proj, t, opts = {}) {
-  const th = THEMES[opts.theme] || THEMES.brasa;
+  const look = LOOKS[opts.look] || LOOKS.limpio;
+  const th = resolve(opts.look, THEMES[opts.theme] || THEMES.brasa);
+  // Hand-made styles move on fewer frames, like stop-motion; subtitles always follow the voice.
+  const tt = look.fps ? Math.floor(t * look.fps + 1e-6) / look.fps : t;
+  A = { look, ink: look.ink, th, t: tt };
   const times = proj.times || [];
   const seed = hash(proj.id || proj.title || 'reel');
-  background(ctx, th, t, seed, opts.power);
   let idx = times.findIndex((x, i) => t < (times[i + 1]?.start ?? Infinity));
   if (idx < 0) idx = times.length - 1;
+  const start = times[idx]?.start ?? 0;
+  if (look.bg) { ctx.save(); look.bg(ctx, tt, seed, th, { idx: Math.max(0, idx), lt: Math.max(0, tt - start) }); ctx.restore(); } else background(ctx, th, t, seed, opts.power);
   const sc = proj.board?.[idx];
   if (!sc) return;
-  const start = times[idx].start;
   const end = times[idx + 1]?.start ?? times[idx].end + 1.6;
   const lt = Math.max(0, t - start);
   const dur = end - start;
@@ -377,19 +412,22 @@ export function drawFrame(ctx, proj, t, opts = {}) {
     ctx.drawImage(img, (W - iw) / 2, (H - ih) / 2 - 40 * clamp(lt / Math.max(1, dur)), iw, ih);
     ctx.restore();
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, 'rgba(0,0,0,.55)'); g.addColorStop(0.45, 'rgba(0,0,0,.25)'); g.addColorStop(1, 'rgba(0,0,0,.75)');
+    const veil = th.light ? [['255,255,255', .6], ['255,255,255', .5], ['255,255,255', .85]] : [['0,0,0', .55], ['0,0,0', .25], ['0,0,0', .75]];
+    veil.forEach(([c, a], i) => g.addColorStop([0, 0.45, 1][i], `rgba(${c},${a})`));
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
   // Scenes fade out quickly before the next one comes in.
   const out = idx < times.length - 1 ? clamp((end - t) / 0.22) : 1;
   ctx.save();
-  ctx.globalAlpha = out;
-  drawScene(ctx, sc, lt, dur, th, opts);
+  const slt = Math.max(0, tt - start);
+  ctx.globalAlpha = out * enterScene(ctx, look.enter, slt);
+  drawScene(ctx, sc, slt, dur, th, opts);
   ctx.restore();
   ctx.globalAlpha = out;
   subtitles(ctx, sc, lt, times[idx].end - start, th);
   ctx.globalAlpha = 1;
+  if (look.over) { ctx.save(); look.over(ctx, tt); ctx.restore(); }
   const total = (times[times.length - 1]?.end ?? 1) + 1.6;
-  ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(0, H - 10, W, 10);
+  ctx.fillStyle = th.edge; ctx.fillRect(0, H - 10, W, 10);
   ctx.fillStyle = th.accent; ctx.fillRect(0, H - 10, W * clamp(t / total), 10);
 }

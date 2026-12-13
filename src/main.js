@@ -4,6 +4,7 @@ import * as LLM from './llm.js';
 import * as SC from './scenes.js';
 import { SKILLS, STAGES, isOn } from './skills.js';
 import { ICON_NAMES } from './icons.js';
+import { LOOKS } from './looks.js';
 import { drawFrame, THEMES, W, H } from './renderer.js';
 import { exportMp4, canExport } from './exporter.js';
 import * as CL from './cloud.js';
@@ -11,6 +12,7 @@ import * as PR from './pair.js';
 import * as NT from './notify.js';
 import * as CH from './channels.js';
 import { scanQr } from './qr.js';
+import * as EN from './enhance.js';
 
 // ── tiny DOM helper ──
 function h(tag, attrs = {}, ...kids) {
@@ -368,6 +370,29 @@ const loadImages = (p) => Promise.all((p.board || []).map(async (sc) => {
   return b ? createImageBitmap(b).catch(() => null) : null;
 }));
 
+// ── animation style ──
+const lookOf = (p) => p.look || S.data.settings.look || 'limpio';
+// Every card shows a frame of this same reel in that style, drawn by the real renderer.
+function lookPicker(p) {
+  const c = cfg();
+  const proj = { ...p, times: SC.phraseTimes(p, p.voiceDur) };
+  const big = h('canvas', { width: W / 2, height: H / 2 });
+  const bx = big.getContext('2d');
+  bx.scale(0.5, 0.5);
+  const at = (proj.times[1]?.start ?? proj.times[0].end) - 0.35;
+  const box = h('div', { class: 'looks' });
+  const jobs = [];
+  for (const [id, L] of Object.entries(LOOKS)) {
+    const cv = h('canvas', { width: 162, height: 288 });
+    box.append(h('button', { class: `look ${lookOf(p) === id ? 'on' : ''}`, onclick: async () => { p.look = id; S.data.settings.look = id; await save(); route(); } }, cv, h('span', {}, L.name)));
+    jobs.push(() => { drawFrame(bx, proj, at, { look: id, theme: c.theme, power: c.power, closer: c.closer, handle: c.handle }); cv.getContext('2d').drawImage(big, 0, 0, 162, 288); });
+  }
+  // One per frame, so the tab opens at once on slow phones.
+  const next = () => { if (!jobs.length) { box.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); return; } jobs.shift()(); requestAnimationFrame(next); };
+  requestAnimationFrame(next);
+  return box;
+}
+
 // ── live preview ──
 function preview(p, { compact = false } = {}) {
   const c = cfg();
@@ -378,7 +403,7 @@ function preview(p, { compact = false } = {}) {
   const total = SC.videoLength(proj.times);
   const bar = h('input', { type: 'range', min: 0, max: total, step: 0.01, value: 0.6 });
   let t = 0.6, playing = false, raf = 0, last = 0, audio = null, audioUrl = null, images = [];
-  const draw = () => drawFrame(ctx, proj, t, { theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, images });
+  const draw = () => drawFrame(ctx, proj, t, { look: lookOf(p), theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, images });
   if (p.board?.some((sc) => sc.img)) loadImages(p).then((x) => { images = x; draw(); });
   const loop = (now) => {
     if (!playing) return;
@@ -430,8 +455,11 @@ function voiceTab(p) {
         const buf = await new AudioContext().decodeAudioData(await blob.arrayBuffer());
         p.voiceDur = buf.duration;
         await ST.saveVoice(S.session, p.id, blob);
+        await ST.deleteVoice(S.session, `${p.id}~orig`).catch(() => {});
+        delete p.voiceEnh;
         await save();
-        status.textContent = `Voz grabada · ${p.voiceDur.toFixed(1)} s. Las escenas siguen su ritmo.`;
+        route();
+        toast(`Voz grabada · ${p.voiceDur.toFixed(1)} s. Puedes mejorarla abajo.`);
       } catch { toast('No se pudo leer la grabación. Intenta otra vez.', 'err'); }
     };
     rec.start();
@@ -441,9 +469,78 @@ function voiceTab(p) {
   };
   return h('div', {},
     h('div', { class: 'card' }, h('h3', {}, 'Lee con calma, una frase tras otra'), prompter, h('div', { class: 'row center' }, recBtn), status,
-      p.voiceDur ? h('button', { class: 'link', onclick: async () => { await ST.deleteVoice(S.session, p.id); p.voiceDur = 0; await save(); route(); } }, 'Quitar la voz') : null),
+      p.voiceDur ? h('button', { class: 'link', onclick: async () => { await ST.deleteVoice(S.session, p.id); await ST.deleteVoice(S.session, `${p.id}~orig`).catch(() => {}); p.voiceDur = 0; delete p.voiceEnh; await save(); route(); } }, 'Quitar la voz') : null),
+    p.voiceDur ? enhanceCard(p) : null,
     h('p', { class: 'fine' }, 'Consejo: graba en un lugar sin eco, con el teléfono a un palmo de la boca. Las escenas y los subtítulos se reparten según lo que dura tu voz.'),
     h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/video`) }, 'Siguiente: video ›')));
+}
+
+// ✨ Mejorar la voz grabada: en el celular (sin IA) o con la PC (IA local voice-enhance o su ElevenLabs).
+// La original se guarda aparte la primera vez, para comparar (A/B) y volver a ella.
+function enhanceCard(p) {
+  const c = cfg();
+  const origKey = `${p.id}~orig`;
+  const ab = h('div', { class: 'ab' });
+  const pcBox = h('div', { class: 'col' });
+  const info = h('div', {});
+  const urls = [];
+  const player = (label, blob) => { const u = URL.createObjectURL(blob); urls.push(u); return h('div', {}, h('small', {}, label), h('audio', { controls: true, preload: 'metadata', src: u, style: 'width:100%' })); };
+  (async () => {
+    const cur = await ST.loadVoice(S.session, p.id);
+    const orig = p.voiceEnh ? await ST.loadVoice(S.session, origKey) : null;
+    ab.replaceChildren(...(orig ? [player('A · original', orig), player(`B · mejorada (${p.voiceEnh.label})`, cur)] : cur ? [player('Tu grabación', cur)] : []));
+  })();
+  if (p.voiceEnh) {
+    info.append(h('p', { class: 'fine' }, `Procesada con ${p.voiceEnh.attribution || p.voiceEnh.label}. Es automático: escúchala y compárala con la original antes de exportar.`),
+      ...(p.voiceEnh.warnings || []).map((w) => h('p', { class: 'note warn' }, `⚠ ${w}`)));
+  }
+  const apply = async (label, run) => {
+    const r = await busy(label, async (log) => {
+      // Always improve the original, never an already improved version.
+      const orig = (await ST.loadVoice(S.session, origKey)) || (await ST.loadVoice(S.session, p.id));
+      if (!orig) throw new Error('No encuentro la grabación.');
+      log('Procesando…');
+      const out = await run(orig);
+      const buf = await new AudioContext().decodeAudioData(await out.blob.arrayBuffer());
+      if (!(await ST.loadVoice(S.session, origKey))) await ST.saveVoice(S.session, origKey, orig);
+      await ST.saveVoice(S.session, p.id, out.blob);
+      p.voiceDur = buf.duration;
+      p.voiceEnh = { label: out.label, attribution: out.attribution, warnings: out.warnings, at: Date.now() };
+      await save();
+      return out;
+    });
+    if (r) { toast('✔ Voz mejorada. Compárala con la original.'); route(); }
+  };
+  const restore = async () => {
+    const orig = await ST.loadVoice(S.session, origKey);
+    if (!orig) return;
+    await ST.saveVoice(S.session, p.id, orig);
+    await ST.deleteVoice(S.session, origKey);
+    p.voiceDur = (await new AudioContext().decodeAudioData(await orig.arrayBuffer())).duration;
+    delete p.voiceEnh; await save(); route();
+    toast('Volviste a la grabación original.');
+  };
+  if (EN.relayBase(c)) {
+    pcBox.append(h('p', { class: 'fine' }, 'Revisando qué puede hacer tu PC…'));
+    EN.pcStatus(c).then((st) => {
+      const btns = EN.PC_METHODS.map(([k, label]) => h('button', { class: 'ghost', disabled: !st.methods?.[k], onclick: () => {
+        if (k.startsWith('el-')) toast('Usa créditos del ElevenLabs configurado en tu PC.');
+        apply(`${label}…`, (blob) => EN.pcEnhance(c, k, blob));
+      } }, st.methods?.[k] ? label : `${label} · ${k.startsWith('el-') ? 'sin clave en la PC' : 'instala el motor en la PC'}`));
+      pcBox.replaceChildren(...btns, ...[
+        !st.methods?.isolate ? h('p', { class: 'fine' }, 'Para la IA local: en la PC abre el reel › 🎙 Voz › «Instalar motor de mejora».') : null,
+        ...(st.warnings || []).map((w) => h('p', { class: 'note warn' }, `⚠ ${w}`))].filter(Boolean));
+    }).catch((e) => pcBox.replaceChildren(h('p', { class: 'note warn' }, e.message)));
+  } else {
+    pcBox.append(h('p', { class: 'fine' }, 'Con tu PC conectada (Ajustes › Mi PC) puedes quitar ruido y eco con IA local o usar tu ElevenLabs de la PC.'),
+      h('button', { class: 'link', onclick: () => go('#/ajustes/pc') }, 'Conectar mi PC ›'));
+  }
+  return h('div', { class: 'card' },
+    h('h3', {}, '✨ Mejorar la voz'),
+    ab, info,
+    h('button', { class: 'ghost', onclick: () => apply('Limpiando la voz en el celular…', EN.quickClean) }, '📱 Limpieza rápida (en el celular, sin IA)'),
+    pcBox,
+    p.voiceEnh ? h('button', { class: 'link', onclick: restore }, '↺ Volver a la grabación original') : null);
 }
 
 // ── video ──
@@ -482,7 +579,7 @@ function videoTab(p) {
       const voiceBuffer = blobV ? await new AudioContext().decodeAudioData(await blobV.arrayBuffer()) : null;
       const proj = { ...p, times: SC.phraseTimes(p, p.voiceDur) };
       const images = await loadImages(p);
-      return exportMp4(proj, { theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, images }, {
+      return exportMp4(proj, { look: lookOf(p), theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, images }, {
         voiceBuffer, onProgress: (x) => { log(`${Math.round(x * 100)} %`); bar.firstChild.style.width = `${x * 100}%`; },
       });
     });
@@ -496,7 +593,8 @@ function videoTab(p) {
   };
   return h('div', {},
     preview(p),
-    h('div', { class: 'card' }, h('label', {}, 'Estilo'), themes, h('label', {}, 'Volumen de la música'), music),
+    h('div', { class: 'card' }, h('label', {}, `Estilo de animación · ${Object.keys(LOOKS).length}`), lookPicker(p),
+      h('label', {}, 'Color'), themes, LOOKS[lookOf(p)]?.p ? h('p', { class: 'muted' }, 'Este estilo trae sus propios colores. El tema se usa en Limpio, Letrero neón y Tipografía cinética.') : null, h('label', {}, 'Volumen de la música'), music),
     !canExport() ? h('div', { class: 'note warn' }, 'Este navegador no puede exportar video. Usa la app de Android o Chrome actualizado.') : null,
     bar,
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => exportIt(false) }, '⬇ Guardar MP4'), h('button', { class: 'primary', onclick: () => exportIt(true) }, '↗ Exportar y compartir')),

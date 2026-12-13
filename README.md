@@ -10,6 +10,8 @@ Es la versión móvil de [ReelForge](https://github.com/humanx123/reelforge).
    - La app las dibuja con ilustraciones que se trazan solas, contadores, comparaciones con barras, listas, procesos, avisos y un botón final con tu cuenta.
    - Los subtítulos son karaoke y pintan en color las palabras clave.
 3. **Voz**: grabas tu voz con un teleprompter. Las escenas y los subtítulos siguen el ritmo de tu grabación.
+   - **✨ Mejorar la voz**: limpieza rápida en el propio celular (filtros, sin IA). Con tu PC conectada, también IA local para quitar ruido, fondo y eco, o el ElevenLabs que ya configuraste en la PC. La clave de ElevenLabs nunca llega al teléfono.
+   - La grabación original se conserva: comparas **A/B** y puedes volver a ella. El resultado es automático, así que escúchalo antes de usarlo.
 4. **Video**: exporta un MP4 vertical de 1080×1920 a 30 fps, con tu voz y una música ambiental original. Lo guarda o lo comparte directo a YouTube, Instagram, TikTok o Facebook.
 5. **Publicar**: genera título, descripción, hashtags y un comentario fijado, con un texto distinto para cada red.
    - **Programación**: elige fecha, hora y redes; el teléfono te avisa con una notificación cuando toca publicar. Además hay un recordatorio diario opcional.
@@ -18,7 +20,9 @@ Es la versión móvil de [ReelForge](https://github.com/humanx123/reelforge).
 
 **Todo se guarda en el celular**: proyectos, voz, fotos y videos. Puedes abrir un archivo del teléfono como fuente del guion y poner una foto de tu galería de fondo en cada escena.
 
-Elige entre cinco estilos de color y tres niveles de potencia:
+**21 estilos de animación**, con vista previa de tu propio reel en cada uno: Limpio, Letrero neón, Tipografía cinética, Cartel suizo, Líneas en B/N, Cómic, Pizarra de gis, Libreta a pluma, Crayón infantil, Papel recortado, Acuarela, Arcade 8 bits, Terminal, Synthwave, VHS, Retro años 70, Plano técnico, Bloques 3D, Cristal, Espacio y Microscopio. Cambiar de estilo no gasta IA.
+
+Elige entre cinco temas de color y tres niveles de potencia:
 - **Rápida**: sin revisión.
 - **Alta**: una revisión de dirección.
 - **Máxima**: dos revisiones y más variantes del gancho.
@@ -52,6 +56,9 @@ Cada una se puede activar o desactivar en la pestaña **Skills**:
   1. Abre <https://humanx123.github.io/reelforge-mobile/> en Safari.
   2. Toca **Compartir › Agregar a inicio**.
   - Para exportar video hace falta iOS 17 o más reciente.
+
+## Créditos de la mejora de voz
+La IA local corre en la PC con la skill [voice-enhance](https://github.com/kajisho5/voice-enhance-skill) de kajisho5 (MIT) y [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) de Hendrik Schröter (MIT o Apache-2.0). Necesita ReelForge escritorio 0.3.0 o posterior.
 
 ## Desarrollo
 ```bash
