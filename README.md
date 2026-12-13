@@ -29,6 +29,8 @@ Es la versión móvil de [ReelForge](https://github.com/humanx123/reelforge).
 
 **21 estilos de animación**, con vista previa de tu propio reel en cada uno: Limpio, Letrero neón, Tipografía cinética, Cartel suizo, Líneas en B/N, Cómic, Pizarra de gis, Libreta a pluma, Crayón infantil, Papel recortado, Acuarela, Arcade 8 bits, Terminal, Synthwave, VHS, Retro años 70, Plano técnico, Bloques 3D, Cristal, Espacio y Microscopio. Cambiar de estilo no gasta IA.
 
+**Dirección de cine**: cada escena ocurre en un escenario 3D (estudio, dentro del cuerpo, ciudad, laboratorio, naturaleza, mar, espacio o red de datos), los personajes actúan (laten, chocan, se multiplican, se rompen, se protegen…) y una cámara los filma con 10 tipos de toma y 8 cortes. La IA lo dirige con las skills «Dirección de cámara» y «Puesta en escena creativa»; sin IA también funciona. En *Escenas* puedes cambiar lugar, acción, tomas y corte, pulsar «🎲 Otra dirección» o volver a «Simple».
+
 Elige entre cinco temas de color y tres niveles de potencia:
 - **Rápida**: sin revisión.
 - **Alta**: una revisión de dirección.

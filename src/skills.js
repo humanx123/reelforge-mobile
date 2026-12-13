@@ -55,6 +55,23 @@ export const SKILLS = [
 - Tono: «alerta» para riesgos, «positivo» para soluciones, «calma» para explicaciones, «asombro» para curiosidades.`,
   },
   {
+    id: 'direccion-camara', stage: 'escenas', name: 'Dirección de cámara', icon: '🎥',
+    summary: 'Tomas, ángulos y cortes con intención: cada escena se filma distinto y el ojo nunca se detiene.',
+    rules: `- Cada toma tiene un motivo: «vuelo» o «grua» para situar, «macro» para un detalle, «contrapicado» para que algo imponga o dé miedo, «cenital» para mostrar un conjunto, «holandes» para tensión, «retirada» para revelar que algo es más grande de lo que parecía, «orbita» para presentar, «travelling» para recorrer.
+- Dentro de una escena, cambia mucho de tamaño entre una toma y otra (de lejos a cerca, o al revés). Nunca dos parecidas seguidas.
+- La primera toma de una escena es distinta de la primera toma de la anterior.
+- Corte: «barrido» es el normal; «zoom» para entrar más en la misma idea; «llegada» para el dato fuerte; «arriba» para una conclusión; «corte» para un susto o aviso; «giro», «forma» y «persiana», como mucho una vez cada uno.`,
+  },
+  {
+    id: 'puesta-en-escena', stage: 'escenas', name: 'Puesta en escena creativa', icon: '🎭',
+    summary: 'Muestra la acción en vez de un icono quieto: personajes que chocan, crecen, se rompen o se protegen.',
+    rules: `- Cuenta la frase con una acción, no con un icono quieto: si algo daña, «rompe» o «choca»; si se propaga, «multiplica»; si defiende, «protege»; si invade, «entra»; si sube o baja, «crece» o «encoge».
+- Siempre que la frase tenga dos protagonistas, usa "icon" y "icon2" y hazlos actuar juntos.
+- El lugar ayuda a entender: lo que pasa en el organismo va en «cuerpo», un estudio en «laboratorio», la gente en «ciudad».
+- Cambia de lugar o de acción en cada escena. Reserva la más espectacular para el dato central.
+- La metáfora nunca contradice el dato: no rompas algo que sólo se debilita ni multipliques algo que baja.`,
+  },
+  {
     id: 'publicar-redes', stage: 'publicar', name: 'Publicar en redes', icon: '📣',
     summary: 'Título, descripción y hashtags distintos para YouTube Shorts, Instagram, TikTok y Facebook.',
     rules: `- Cada red recibe un texto propio, no una copia. La primera línea repite la promesa del gancho con otras palabras.
@@ -87,11 +104,12 @@ export const SKILLS = [
 
 export const STAGES = { guion: 'Guion', hook: 'Gancho', escenas: 'Escenas', publicar: 'Publicar' };
 
-export const enabledSkills = (settings) => SKILLS.filter((s) => !settings.skills || settings.skills.includes(s.id));
+// Skills added after the user chose theirs start switched on: the saved list only speaks for the ones it knew.
+const ADDED = ['direccion-camara', 'puesta-en-escena'];
+export const isOn = (settings, id) => !settings.skills || settings.skills.includes(id) || (!settings.skillsSeen && ADDED.includes(id));
+export const enabledSkills = (settings) => SKILLS.filter((s) => isOn(settings, s.id));
 
 export function skillBlock(settings, stage) {
   const list = enabledSkills(settings).filter((s) => s.stage === stage);
   return list.length ? `\nSkills activas:\n${list.map((s) => `[${s.name}]\n${s.rules}`).join('\n\n')}\n` : '';
 }
-
-export const isOn = (settings, id) => !settings.skills || settings.skills.includes(id);

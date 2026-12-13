@@ -4,6 +4,7 @@ import { ICON_NAMES } from './icons.js';
 import { skillBlock, isOn } from './skills.js';
 import { askJson, POWERS } from './llm.js';
 import { LEAD, validMarks } from './sync.js';
+import { PLACES, ACTIONS, SHOTS, CUTS, PAIRS, varied } from './director.js';
 
 export const KINDS = ['hook', 'stat', 'icon', 'compare', 'list', 'warning', 'process', 'cta'];
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
@@ -57,7 +58,7 @@ Responde SOLO con JSON: {"hooks": [{"text": "…", "trigger": "curiosidad|contra
 
 export function storyboardPrompt(p, s) {
   const list = phrases(p);
-  return `Eres director de arte de un canal de ${s.niche || 'divulgación'} en Shorts. Planea las escenas de un video vertical: una escena por frase. La app dibuja cada escena con un kit fijo de animaciones; tú eliges qué mostrar.
+  return `Eres director de arte de un canal de ${s.niche || 'divulgación'} en Shorts. Dirige un video vertical: una escena por frase. La app tiene un escenario 3D con cámara; tú eliges qué se ve, dónde ocurre, qué hace el personaje y desde qué ángulo se filma.
 
 Título: ${p.title}
 Frases (la 1 es el gancho y la última el cierre):
@@ -73,16 +74,23 @@ Tipos ("kind"):
 - "process": causa → efecto o pasos. "items" = 3 pasos [{"label", "icon"}].
 - "cta": la última frase.
 
+Dirección de cada escena:
+- "place" (dónde ocurre): ${Object.keys(PLACES).join(', ')}.
+- "action" (qué le pasa al icono principal): ${Object.entries(ACTIONS).map(([k, v]) => `${k} = ${v.toLowerCase()}`).join('; ')}.
+- "icon2": segundo personaje. Obligatorio con ${PAIRS.join(', ')}.
+- "shots": 2 o 3 tomas distintas en orden: ${Object.entries(SHOTS).map(([k, v]) => `${k} = ${v.toLowerCase()}`).join('; ')}.
+- "cut" (cómo entra la escena): ${Object.keys(CUTS).join(', ')}.
+
 Iconos válidos: ${ICON_NAMES.join(', ')}.
 ${skillBlock(s, 'escenas')}
 Reglas: "keyword" = 1 a 3 palabras LITERALES de la frase; "headline" máx. 4 palabras; "mood" = "alerta", "asombro", "calma" o "positivo".${s.power === 'maxima' ? '\nBusca la metáfora visual más clara y memorable de cada frase.' : ''}
 
-Responde SOLO con JSON: {"scenes": [{"kind","keyword","headline","icon","value","label","a","b","items","mood"}, …]} con exactamente ${list.length} escenas.`;
+Responde SOLO con JSON: {"scenes": [{"kind","keyword","headline","icon","value","label","a","b","items","mood","place","action","icon2","shots","cut"}, …]} con exactamente ${list.length} escenas.`;
 }
 
 export function reviewPrompt(p, s, board) {
   const list = phrases(p);
-  return `Revisa como director creativo exigente este storyboard de un Short. Corrige escenas repetitivas, iconos que no corresponden, keywords que no son literales, cifras inventadas y titulares flojos (máx. 4 palabras). Mantén ${list.length} escenas y el formato.
+  return `Revisa como director creativo exigente este storyboard de un Short. Corrige escenas repetitivas (mismo lugar, acción o toma que la anterior), acciones que no cuentan lo que dice la frase, iconos que no corresponden, keywords que no son literales, cifras inventadas y titulares flojos (máx. 4 palabras). Mantén ${list.length} escenas y el formato.
 Frases:
 ${list.map((x, i) => `${i + 1}. ${x}`).join('\n')}
 Iconos válidos: ${ICON_NAMES.join(', ')}.
@@ -140,6 +148,12 @@ export function normalizeBoard(raw, p) {
       label: String(s.label || '').trim().slice(0, 40),
       icon: pickIcon(s.icon, text),
       mood: ['alerta', 'asombro', 'calma', 'positivo'].includes(s.mood) ? s.mood : (kind === 'warning' ? 'alerta' : 'asombro'),
+      ...(PLACES[s.place] && { place: s.place }),
+      ...(ACTIONS[s.action] && { action: s.action }),
+      ...(ICON_NAMES.includes(s.icon2) && { icon2: s.icon2 }),
+      ...(Array.isArray(s.shots) && s.shots.some((x) => SHOTS[x]) && { shots: [...new Set(s.shots.filter((x) => SHOTS[x]))].slice(0, 3) }),
+      ...(CUTS[s.cut] && { cut: s.cut }),
+      ...(typeof s.img === 'string' && s.img && { img: s.img }),
     };
   });
 }
@@ -173,7 +187,7 @@ export async function planScenes(cfg, p, { log = () => {}, signal } = {}) {
     log(`Revisión de dirección ${i + 1}/${reviews}…`);
     try { board = normalizeBoard(await askJson(cfg, reviewPrompt(p, cfg, board), { log, signal }), p); } catch (e) { log(`Revisión omitida: ${e.message}`); }
   }
-  return board;
+  return varied(board);
 }
 
 export async function publishTexts(cfg, p, opts = {}) {

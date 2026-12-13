@@ -6,6 +6,7 @@ import { SKILLS, STAGES, isOn } from './skills.js';
 import { ICON_NAMES } from './icons.js';
 import { LOOKS } from './looks.js';
 import { drawFrame, THEMES, W, H } from './renderer.js';
+import { direct, PLACES, ACTIONS, SHOTS, CUTS, PAIRS } from './director.js';
 import { exportMp4, canExport } from './exporter.js';
 import * as CL from './cloud.js';
 import * as PR from './pair.js';
@@ -328,12 +329,42 @@ function scenesTab(p) {
     p.board = b; await save(); route();
   };
   if (!p.board) {
-    return h('div', { class: 'empty' }, h('p', {}, 'La IA planea una escena por frase y la app la dibuja: ilustraciones que se trazan solas, contadores, comparaciones, listas, avisos y subtítulos karaoke.'),
+    return h('div', { class: 'empty' }, h('p', {}, 'La IA planea una escena por frase y la app la dibuja: escenarios en 3D, personajes que actúan, cámara con tomas y ángulos distintos, contadores, comparaciones y subtítulos karaoke.'),
       h('button', { class: 'primary big', onclick: plan }, `🎬 Planear escenas · potencia ${LLM.POWERS[cfg().power]?.label}`));
   }
   const kinds = ['hook', 'stat', 'icon', 'compare', 'list', 'process', 'warning', 'cta'];
+  const cine = p.motion !== 'simple', dirs = direct(p.board, p.id, p.take);
+  // Changing one thing by hand fixes the whole direction first, so the other scenes stay as they were.
+  const redirect = async (i, change) => {
+    p.board.forEach((s, j) => { const { place, action, icon2, shots, cut } = dirs[j]; Object.assign(s, { place, action, shots: [...shots], cut }, icon2 ? { icon2 } : {}); });
+    Object.assign(p.board[i], change);
+    await save(); route();
+  };
+  const setMotion = async (m) => { if (m === 'simple') p.motion = m; else delete p.motion; await save(); route(); };
+  const pick = (label, opts, value, fn) => h('label', { class: 'dsel' }, h('span', {}, label), h('select', { onchange: (e) => fn(e.target.value) }, Object.entries(opts).map(([k, v]) => h('option', { value: k, selected: k === value }, v))));
+  const direction = (s, i) => {
+    if (!cine) return null;
+    const d = dirs[i], acts = !['compare', 'list', 'process', 'stat', 'cta'].includes(s.kind), films = !['compare', 'list', 'process', 'cta'].includes(s.kind);
+    return h('details', { class: 'dir' }, h('summary', {}, `🎥 ${[PLACES[d.place], acts && ACTIONS[d.action], films && SHOTS[d.shots[0]]].filter(Boolean).join(' · ')}`),
+      h('div', { class: 'dgrid' },
+        s.kind === 'compare' ? null : pick('Lugar', PLACES, d.place, (place) => redirect(i, { place })),
+        acts ? pick('Acción', ACTIONS, d.action, (action) => redirect(i, { action, ...(PAIRS.includes(action) && !d.icon2 && { icon2: ICON_NAMES.find((n) => n === 'virus' && n !== s.icon) || 'cell' }) })) : null,
+        acts && PAIRS.includes(d.action) ? pick('Segundo personaje', Object.fromEntries(ICON_NAMES.map((n) => [n, n])), d.icon2, (icon2) => redirect(i, { icon2 })) : null,
+        films ? [0, 1, 2].map((n) => pick(`Toma ${n + 1}`, SHOTS, d.shots[n], (v) => redirect(i, { shots: d.shots.map((x, j) => (j === n ? v : x === v ? d.shots[n] : x)) }))) : null,
+        i ? pick('Entra con', CUTS, d.cut, (cut) => redirect(i, { cut })) : null),
+      films ? h('p', { class: 'fine' }, 'Las frases cortas usan una sola toma; las largas, dos o tres.') : null);
+  };
   return h('div', {},
     preview(p, { compact: true }),
+    h('div', { class: 'row' },
+      h('button', { class: `ghost ${cine ? 'on' : ''}`, onclick: () => setMotion('cine') }, '🎥 Cine'),
+      h('button', { class: `ghost ${cine ? '' : 'on'}`, onclick: () => setMotion('simple') }, 'Simple'),
+      cine ? h('button', { class: 'ghost', onclick: async () => {
+        // A new staging of the same script: the scenes stay, the shots, actions and cuts change.
+        p.take = (p.take || 0) + 1;
+        p.board.forEach((s) => { delete s.place; delete s.action; delete s.shots; delete s.cut; });
+        await save(); route();
+      } }, '🎲 Otra dirección') : null),
     h('div', { class: 'scenes' }, p.board.map((s, i) => {
       const head = h('input', { value: s.headline, onchange: async (e) => { s.headline = e.target.value; await save(); } });
       const icon = h('select', { onchange: async (e) => { s.icon = e.target.value; await save(); } }, ICON_NAMES.map((n) => h('option', { value: n, selected: n === s.icon }, n)));
@@ -352,7 +383,7 @@ function scenesTab(p) {
           } catch { toast('No se pudo leer esa imagen.', 'err'); }
         } }, s.img ? '📷 Cambiar foto' : '📷 Foto de fondo'),
         s.img ? h('button', { class: 'link', onclick: async () => { await ST.deleteImage(S.session, s.img); delete s.img; await save(); route(); } }, 'Quitar') : null);
-      return h('div', { class: 'scene' }, h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), kind, icon), head, h('small', {}, s.text), photo);
+      return h('div', { class: 'scene' }, h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), kind, icon), head, h('small', {}, s.text), direction(s, i), photo);
     })),
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: plan }, '↻ Replanear'), h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/voz`) }, 'Siguiente: voz ›')));
 }
@@ -873,9 +904,9 @@ function scheduleCard(p) {
 function skillsView() {
   const c = cfg();
   const toggle = async (id, on) => {
-    const cur = new Set(c.skills || SKILLS.map((s) => s.id));
+    const cur = new Set(SKILLS.map((s) => s.id).filter((x) => isOn(c, x)));
     on ? cur.add(id) : cur.delete(id);
-    S.data.settings.skills = [...cur]; await save();
+    S.data.settings.skills = [...cur]; S.data.settings.skillsSeen = true; await save();
   };
   return h('section', {}, h('h2', {}, 'Skills profesionales'),
     h('p', { class: 'muted' }, 'Reglas que la IA sigue en cada etapa. Todas vienen integradas y funcionan con tu FreeLLMAPI.'),
@@ -1017,7 +1048,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.3 · código abierto'));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.4 · código abierto'));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.

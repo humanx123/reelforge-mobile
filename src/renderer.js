@@ -2,6 +2,8 @@
 // code drives the live preview and the frame-by-frame export. Every visual is original, simple geometry.
 import { ICONS } from './icons.js';
 import { LOOKS, resolve, enterScene, paintInk, onColor } from './looks.js';
+import { direct, hash, rng } from './director.js';
+import { drawStage, cameraOf, cutMove, cutEnter, cutOver } from './stage.js';
 
 export const W = 1080;
 export const H = 1920;
@@ -17,22 +19,12 @@ const MOOD = { alerta: '#ff3b3b', calma: '#38bdf8', positivo: '#22c55e' };
 const FONT = 'system-ui, -apple-system, Roboto, "Segoe UI", sans-serif';
 
 // Style of the frame being drawn. drawFrame sets it before anything is painted, so a frame stays a pure function.
-let A = { look: LOOKS.limpio, ink: 'glow', th: null, t: 0 };
+export let A = { look: LOOKS.limpio, ink: 'glow', th: null, t: 0 };
 
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = (x) => 1 - Math.pow(1 - clamp(x), 3);
 const back = (x) => { x = clamp(x); const c = 1.7; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
 const prog = (lt, start, dur) => clamp((lt - start) / dur);
-
-function rng(seed) {
-  let s = seed >>> 0 || 1;
-  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-}
-function hash(str) {
-  let h = 2166136261;
-  for (const c of String(str)) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return h >>> 0;
-}
 
 // ── icons → Path2D with their lengths, so they can draw themselves stroke by stroke ──
 const iconCache = new Map();
@@ -83,7 +75,7 @@ function prepareIcon(name) {
 }
 
 let tiny;
-function drawIcon(ctx, name, cx, cy, size, p, color, glow = true) {
+export function drawIcon(ctx, name, cx, cy, size, p, color, glow = true) {
   if (size < 2) return;
   if (A.ink === 'pixel') {
     // Drawn on a tiny canvas and enlarged without smoothing: real pixels, whatever the size.
@@ -132,15 +124,15 @@ function strokesOf(ctx, name, cx, cy, size, p, color, glow) {
 }
 
 // ── text ──
-function font(size, weight = 800) { return `${A.look.weight && weight > 600 ? A.look.weight : weight} ${size}px ${A.look.font || FONT}`; }
-const up = (s) => (A.look.lower ? String(s || '') : String(s || '').toUpperCase());
+export function font(size, weight = 800) { return `${A.look.weight && weight > 600 ? A.look.weight : weight} ${size}px ${A.look.font || FONT}`; }
+export const up = (s) => (A.look.lower ? String(s || '') : String(s || '').toUpperCase());
 // One line of text in the ink of the style.
-function inkText(ctx, text, x, y, size, color) {
+export function inkText(ctx, text, x, y, size, color) {
   let extra = 0;
   paintInk(ctx, A.ink, color, A.th, A.t, (c, e) => { ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineWidth = e; ctx.lineJoin = 'round'; extra = e; },
     () => { if (extra > 0.5) ctx.strokeText(text, x, y); ctx.fillText(text, x, y); }, { text: true, k: size / 110 });
 }
-function wrap(ctx, text, maxW) {
+export function wrap(ctx, text, maxW) {
   const lines = [];
   let line = '';
   for (const w of String(text).split(/\s+/).filter(Boolean)) {
@@ -150,7 +142,7 @@ function wrap(ctx, text, maxW) {
   if (line) lines.push(line);
   return lines;
 }
-function fitText(ctx, text, maxW, maxLines, size, minSize, weight = 900) {
+export function fitText(ctx, text, maxW, maxLines, size, minSize, weight = 900) {
   for (let s = size; s >= minSize; s -= 4) {
     ctx.font = font(s, weight);
     const lines = wrap(ctx, text, maxW);
@@ -174,7 +166,7 @@ function headline(ctx, text, y, color, p, { size = 104, maxLines = 3 } = {}) {
   ctx.restore();
   return y + lines.length * s * 1.02;
 }
-function pill(ctx, x, y, w, h, fill, stroke) {
+export function pill(ctx, x, y, w, h, fill, stroke) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, h / 2);
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
@@ -228,17 +220,19 @@ function background(ctx, th, t, seed, power) {
 
 // ── scenes ──
 const leadNumber = (v) => { const m = String(v).match(/[\d.,]+/); return m ? Number(m[0].replace(',', '.')) : NaN; };
-function counterText(value, p) {
+export function counterText(value, p) {
   const n = leadNumber(value);
   if (!Number.isFinite(n) || p >= 1) return value;
   const shown = Number.isInteger(n) ? Math.round(n * ease(p)) : (n * ease(p)).toFixed(1);
   return String(value).replace(/[\d.,]+/, String(shown));
 }
 
+// Styles with their own palette keep it: only an alert changes color.
+const sceneColor = (sc, th) => (th.own && sc.mood !== 'alerta' ? '' : MOOD[sc.mood]) || th.accent;
+
 function drawScene(ctx, sc, lt, dur, th, opts) {
   const T = th.text;
-  // Styles with their own palette keep it: only an alert changes color.
-  const color = (th.own && sc.mood !== 'alerta' ? '' : MOOD[sc.mood]) || th.accent;
+  const color = sceneColor(sc, th);
   const enter = ease(prog(lt, 0, 0.5));
   const pulse = 1 + 0.025 * Math.sin(lt * 3);
   switch (sc.kind) {
@@ -395,12 +389,24 @@ export function drawFrame(ctx, proj, t, opts = {}) {
   let idx = times.findIndex((x, i) => t < (times[i + 1]?.start ?? Infinity));
   if (idx < 0) idx = times.length - 1;
   const start = times[idx]?.start ?? 0;
-  if (look.bg) { ctx.save(); look.bg(ctx, tt, seed, th, { idx: Math.max(0, idx), lt: Math.max(0, tt - start) }); ctx.restore(); } else background(ctx, th, t, seed, opts.power);
   const sc = proj.board?.[idx];
-  if (!sc) return;
-  const end = times[idx + 1]?.start ?? times[idx].end + 1.6;
+  const end = sc ? times[idx + 1]?.start ?? times[idx].end + 1.6 : 0;
   const lt = Math.max(0, t - start);
   const dur = end - start;
+  const slt = Math.max(0, tt - start);
+  // «Cine»: a stage with a moving camera. «Simple» keeps the flat drawings.
+  const plan = sc && proj.motion !== 'simple' ? direct(proj.board, proj.id, proj.take) : null;
+  const d = plan?.[idx], nextCut = plan?.[idx + 1]?.cut;
+  ctx.save();
+  if (d) {
+    // The backdrop turns and slides a little with the camera, always covering the frame.
+    const cam = cameraOf(sc, d, slt, dur), roll = cam.roll * 0.35, dx = -Math.sin(cam.yaw) * 60, dy = Math.sin(cam.pitch) * 50;
+    const z = Math.cos(roll) + 1.78 * Math.abs(Math.sin(roll)) + 0.13 + 60 / cam.dist;
+    ctx.translate(W / 2 + dx, H / 2 + dy); ctx.rotate(roll); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
+  }
+  if (look.bg) look.bg(ctx, tt, seed, th, { idx: Math.max(0, idx), lt: Math.max(0, tt - start) }); else background(ctx, th, t, seed, opts.power);
+  ctx.restore();
+  if (!sc) return;
   // A photo from the phone behind the scene: slow zoom (Ken Burns) under a dark veil so text stays legible.
   const img = opts.images?.[idx];
   if (img) {
@@ -419,10 +425,24 @@ export function drawFrame(ctx, proj, t, opts = {}) {
   // Scenes fade out quickly before the next one comes in.
   const out = idx < times.length - 1 ? clamp((end - t) / 0.22) : 1;
   ctx.save();
-  const slt = Math.max(0, tt - start);
-  ctx.globalAlpha = out * enterScene(ctx, look.enter, slt);
-  drawScene(ctx, sc, slt, dur, th, opts);
-  ctx.restore();
+  if (d) {
+    const left = nextCut ? end - t : 9;
+    // Styles with an electric entrance (flicker, glitch, steps) keep it; the rest come in with the cut.
+    if (['flicker', 'glitch', 'steps'].includes(look.enter)) ctx.globalAlpha = enterScene(ctx, look.enter, slt);
+    if (left < 0.1 && !['forma', 'persiana'].includes(nextCut)) ctx.globalAlpha *= clamp(left / 0.1);
+    if (nextCut) cutMove(ctx, nextCut, left, d.flow);
+    if (idx) cutEnter(ctx, d.cut, slt, d.flow);
+    drawStage(ctx, sc, d, slt, dur, tt, th, sceneColor(sc, th), opts, proj.board, !!img);
+    ctx.restore();
+    const g = ctx.createLinearGradient(0, 1230, 0, 1680);
+    [[0, 0], [0.3, 0.62], [0.7, 0.62], [1, 0]].forEach(([o, a]) => g.addColorStop(o, `${th.bg}${Math.round(a * 255).toString(16).padStart(2, '0')}`));
+    ctx.fillStyle = g; ctx.fillRect(0, 1230, W, 450);
+    if (nextCut && left < 0.2) cutOver(ctx, nextCut, left, 9, d.flow, th); else if (idx) cutOver(ctx, d.cut, 9, slt, d.flow, th);
+  } else {
+    ctx.globalAlpha = out * enterScene(ctx, look.enter, slt);
+    drawScene(ctx, sc, slt, dur, th, opts);
+    ctx.restore();
+  }
   ctx.globalAlpha = out;
   subtitles(ctx, sc, lt, times[idx].end - start, th);
   ctx.globalAlpha = 1;
