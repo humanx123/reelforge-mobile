@@ -9,8 +9,15 @@ Es la versión móvil de [ReelForge](https://github.com/humanx123/reelforge).
 2. **Escenas**: la IA planea una escena por frase.
    - La app las dibuja con ilustraciones que se trazan solas, contadores, comparaciones con barras, listas, procesos, avisos y un botón final con tu cuenta.
    - Los subtítulos son karaoke y pintan en color las palabras clave.
-3. **Voz**: grabas tu voz con un teleprompter. Las escenas y los subtítulos siguen el ritmo de tu grabación.
-   - **✨ Mejorar la voz**: limpieza rápida en el propio celular (filtros, sin IA). Con tu PC conectada, también IA local para quitar ruido, fondo y eco, o el ElevenLabs que ya configuraste en la PC. La clave de ElevenLabs nunca llega al teléfono.
+3. **Voz**: tres formas de ponerla, siempre sincronizada con las animaciones.
+   - **🎬 Grabar sobre el video**: el reel corre en pantalla completa mientras lees la frase de abajo.
+     - *Yo marco el ritmo*: tocas la pantalla para pasar de frase y las animaciones esperan a tu voz.
+     - *Sigo el video*: avanza solo, como un doblaje, a velocidad lenta, normal o rápida.
+     - Al terminar, la app recorta los silencios y mueve cada escena al inicio real de su frase.
+   - **🗣 ElevenLabs con tu propia clave**: la IA lee el guion con la voz que elijas. Cada escena entra con su frase.
+   - **Sólo con el texto**: el teleprompter sencillo, sin video.
+   - **🎯 Sincronía**: si una escena entra antes o después, la ajustas en pasos de 0.1 s.
+   - **✨ Mejorar la voz**: limpieza rápida en el propio celular (filtros, sin IA), o con tu clave de ElevenLabs: aislar la voz o pasarla a otra. Con tu PC conectada, también IA local para quitar ruido, fondo y eco.
    - La grabación original se conserva: comparas **A/B** y puedes volver a ella. El resultado es automático, así que escúchalo antes de usarlo.
 4. **Video**: exporta un MP4 vertical de 1080×1920 a 30 fps, con tu voz y una música ambiental original. Lo guarda o lo comparte directo a YouTube, Instagram, TikTok o Facebook.
 5. **Publicar**: genera título, descripción, hashtags y un comentario fijado, con un texto distinto para cada red.
@@ -49,6 +56,13 @@ Cada una se puede activar o desactivar en la pestaña **Skills**:
 - **Con tu PC (FreeLLMAPI de ReelForge escritorio)**: en el escritorio abre **📱 Conectar celular**. En la app ve a **Ajustes › Conectar con mi PC** y escanea el QR, busca por Wi-Fi o escribe la dirección y el código de 6 dígitos. La app recibe sola la dirección y la clave.
 - **Manual**: escribe la dirección y la clave de cualquier FreeLLMAPI, por ejemplo uno publicado con un túnel HTTPS (`cloudflared tunnel --url http://127.0.0.1:31415`).
 - La app de Android habla por la capa HTTP nativa, así que no hace falta configurar CORS. En iPhone (PWA) el servidor debe permitir CORS desde `https://humanx123.github.io`.
+
+## Voz con ElevenLabs
+1. En [elevenlabs.io](https://elevenlabs.io/app/settings/api-keys) crea una API key con los permisos Text to Speech, Speech to Speech, Audio Isolation, Voices (lectura) y User (lectura).
+2. En la app ve a **Ajustes › Voz con ElevenLabs**, pégala y elige la voz y el modelo (v3, Multilingual v2 o Flash v2.5).
+3. En la pestaña **Voz** de tu reel toca **✨ Crear la voz**.
+
+La clave se guarda cifrada en el teléfono y sólo se envía a ElevenLabs. Cada voz gasta créditos de tu cuenta, y con el plan gratuito ElevenLabs puede rechazar por API las voces de su biblioteca.
 
 ## Descargar
 - **Android**: descarga el APK de [Releases](https://github.com/humanx123/reelforge-mobile/releases) y ábrelo. Android te pedirá permitir apps de esta fuente.

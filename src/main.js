@@ -13,6 +13,9 @@ import * as NT from './notify.js';
 import * as CH from './channels.js';
 import { scanQr } from './qr.js';
 import * as EN from './enhance.js';
+import * as EL from './eleven.js';
+import * as SY from './sync.js';
+import { recordOverVideo } from './recorder.js';
 
 // ── tiny DOM helper ──
 function h(tag, attrs = {}, ...kids) {
@@ -79,7 +82,7 @@ function route() {
   if (view === 'canales') return shell('canales', channelsView(id));
   if (view === 'skills') return shell('skills', skillsView());
   if (view === 'ajustes') {
-    const sub = { nube: cloudView, pc: pcView, manual: manualView, guia: guideView }[id];
+    const sub = { nube: cloudView, voz: elevenView, pc: pcView, manual: manualView, guia: guideView }[id];
     return shell('ajustes', sub ? sub() : settingsView());
   }
   return shell('crear', createView());
@@ -394,23 +397,28 @@ function lookPicker(p) {
 }
 
 // ── live preview ──
-function preview(p, { compact = false } = {}) {
+function preview(p, { compact = false, from = 0.6 } = {}) {
   const c = cfg();
   const canvas = h('canvas', { width: W / 2, height: H / 2, class: compact ? 'pv compact' : 'pv' });
   const ctx = canvas.getContext('2d');
   ctx.scale(0.5, 0.5);
   const proj = { ...p, times: SC.phraseTimes(p, p.voiceDur) };
   const total = SC.videoLength(proj.times);
-  const bar = h('input', { type: 'range', min: 0, max: total, step: 0.01, value: 0.6 });
-  let t = 0.6, playing = false, raf = 0, last = 0, audio = null, audioUrl = null, images = [];
+  const bar = h('input', { type: 'range', min: 0, max: total, step: 0.01, value: from });
+  let t = from, playing = false, raf = 0, last = 0, audio = null, audioUrl = null, images = [];
   const draw = () => drawFrame(ctx, proj, t, { look: lookOf(p), theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, images });
   if (p.board?.some((sc) => sc.img)) loadImages(p).then((x) => { images = x; draw(); });
   const loop = (now) => {
     if (!playing) return;
     if (!canvas.isConnected) { stop(); return; }
-    t = audio ? audio.currentTime : t + (now - last) / 1000;
+    t += (now - last) / 1000;
     last = now;
-    if (t >= total) { t = 0; if (audio) audio.currentTime = 0; }
+    if (t >= total) { t = 0; if (audio) { audio.pause(); audio.currentTime = 0; } }
+    // The voice enters a little after the video and ends before it: the picture follows it while it sounds.
+    if (audio && t >= SY.LEAD && t < SY.LEAD + p.voiceDur - 0.05) {
+      if (audio.paused) audio.play().catch(() => {});
+      else if (Math.abs(t - SY.LEAD - audio.currentTime) > 0.06) t = audio.currentTime + SY.LEAD;
+    }
     bar.value = t; draw();
     raf = requestAnimationFrame(loop);
   };
@@ -421,58 +429,231 @@ function preview(p, { compact = false } = {}) {
       audioUrl ||= URL.createObjectURL(blob);
       audio ||= new Audio(audioUrl);
       // The voice starts 0.25 s in, like in the export.
-      audio.currentTime = Math.max(0, t - 0.25);
-      audio.play().catch(() => {});
+      audio.currentTime = Math.max(0, t - SY.LEAD);
+      last = performance.now();
     }
     raf = requestAnimationFrame(loop);
   };
   const stop = () => { playing = false; btn.textContent = '▶'; cancelAnimationFrame(raf); audio?.pause(); };
   const btn = h('button', { class: 'play', onclick: () => (playing ? stop() : play()) }, '▶');
-  bar.oninput = () => { t = Number(bar.value); if (audio) audio.currentTime = Math.max(0, t - 0.25); draw(); };
+  bar.oninput = () => { t = Number(bar.value); if (audio) audio.currentTime = Math.max(0, t - SY.LEAD); draw(); };
   requestAnimationFrame(draw);
   return h('div', { class: 'pvwrap' }, canvas, h('div', { class: 'pvbar' }, btn, bar));
 }
 
 // ── voice ──
+// Every new voice goes through here: what is kept, its length and the second each phrase starts.
+async function setVoice(p, blob, { src, marks = null, secs } = {}) {
+  const dur = secs || (await EN.decode(blob)).duration;
+  await ST.saveVoice(S.session, p.id, blob);
+  await ST.deleteVoice(S.session, `${p.id}~orig`).catch(() => {});
+  p.voiceDur = dur;
+  delete p.voiceEnh;
+  p.voiceSrc = src;
+  if (SY.validMarks(marks, SC.phrases(p).length, dur)) p.marks = marks; else delete p.marks;
+  await save();
+}
+
+// Trims the silence around a recording and, with marks, moves each one to the real pause of the voice.
+async function finishTake(p, blob, marks) {
+  let buf;
+  try { buf = await EN.decode(blob); } catch { throw new Error('No se pudo leer la grabación. Intenta otra vez.'); }
+  const all = buf.getChannelData(0);
+  const lv = SY.levels(all, buf.sampleRate);
+  const span = SY.voiceSpan(lv);
+  if (!span) throw new Error('No se oyó ninguna voz. Revisa el micrófono e intenta otra vez.');
+  const [a, b] = span;
+  const cut = all.slice(Math.round(a * buf.sampleRate), Math.round(b * buf.sampleRate));
+  const m = marks && SY.snapMarks(marks, lv).map((x, i) => (i ? Math.max(0, x - a) : 0));
+  await setVoice(p, EN.wav(cut, buf.sampleRate), { src: 'grabada', marks: m, secs: cut.length / buf.sampleRate });
+}
+
+const aiVoice = (p) => !!p.voiceSrc && p.voiceSrc !== 'grabada';
+
 function voiceTab(p) {
-  const status = h('p', { class: 'muted' }, p.voiceDur ? `Voz grabada · ${p.voiceDur.toFixed(1)} s` : 'Sin voz: el video usará sólo música y subtítulos.');
-  const prompter = h('div', { class: 'prompter' }, SC.phrases(p).map((x) => h('p', {}, x)));
-  let rec, chunks = [], stream, t0;
-  const recBtn = h('button', { class: 'rec' }, '● Grabar voz');
-  recBtn.onclick = async () => {
+  const c = cfg();
+  const label = aiVoice(p) ? p.voiceSrc : 'Voz grabada';
+  return h('div', {},
+    p.voiceDur ? h('div', { class: 'card' }, h('h3', {}, '🎧 Voz del reel'), h('p', { class: 'muted' }, `${label} · ${p.voiceDur.toFixed(1)} s`),
+      p.board ? syncBox(p) : null,
+      h('button', { class: 'link', onclick: async () => { await ST.deleteVoice(S.session, p.id); await ST.deleteVoice(S.session, `${p.id}~orig`).catch(() => {}); p.voiceDur = 0; delete p.voiceEnh; delete p.marks; delete p.voiceSrc; await save(); route(); } }, 'Quitar la voz'))
+      : h('p', { class: 'muted' }, 'Sin voz, el video usa sólo música y subtítulos. Graba la tuya o crea una con ElevenLabs.'),
+    recordCard(p, c),
+    elevenCard(p, c),
+    p.voiceDur && !aiVoice(p) ? enhanceCard(p) : null,
+    h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/video`) }, 'Siguiente: video ›')));
+}
+
+// 🎬 Record while the video plays, or (folded) the plain recorder with the whole text.
+function recordCard(p, c) {
+  let mode = c.recMode || 'lead', pace = c.recPace || 2.7;
+  const keep = (k, v) => { S.data.settings = { ...S.data.settings, [k]: v }; save(); };
+  const seg = (list, cur, set) => {
+    const box = h('div', { class: 'seg' }, list.map(([v, l]) => h('button', { class: v === cur ? 'on' : '', onclick: (e) => {
+      set(v); box.querySelectorAll('button').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on');
+    } }, l)));
+    return box;
+  };
+  const hints = { lead: 'Lee la frase y toca la pantalla para pasar a la siguiente. Las animaciones esperan a tu voz.', follow: 'El video avanza solo y tú lo sigues leyendo, como un doblaje.' };
+  const hint = h('p', { class: 'fine' }, hints[mode]);
+  const paces = field('Velocidad del video', seg([[2.2, 'Lenta'], [2.7, 'Normal'], [3.1, 'Rápida']], pace, (v) => { pace = v; keep('recPace', v); }));
+  paces.hidden = mode !== 'follow';
+  const start = async () => {
+    const take = await recordOverVideo({
+      times: SC.phraseTimes(p, 0, { pace: mode === 'follow' ? pace : 2.7 }), mode, images: await loadImages(p),
+      draw: (ctx, times, t, images) => drawFrame(ctx, { ...p, times }, t, { look: lookOf(p), theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, images }),
+    }).catch((e) => { toast(e.message, 'err'); return null; });
+    if (!take) return;
+    const ok = await busy('Ajustando las animaciones a tu voz…', async () => { await finishTake(p, take.blob, take.marks); return true; });
+    if (ok) { toast('✔ Voz grabada y sincronizada. Revísala con ▶'); route(); }
+  };
+  return h('div', { class: 'card' }, h('h3', {}, '🎬 Grabar sobre el video'),
+    p.board ? [
+      seg([['lead', 'Yo marco el ritmo'], ['follow', 'Sigo el video']], mode, (v) => { mode = v; hint.textContent = hints[v]; paces.hidden = v !== 'follow'; keep('recMode', v); }),
+      hint, paces,
+      h('button', { class: 'rec', onclick: start }, p.voiceDur ? '● Grabar otra vez' : '● Grabar con el video'),
+    ] : [h('p', { class: 'muted' }, 'Primero planea las escenas para ver el video mientras grabas.'), h('button', { class: 'ghost', onclick: () => go(`#/p/${p.id}/escenas`) }, 'Ir a escenas')],
+    h('p', { class: 'fine' }, 'Graba en un lugar sin eco, con el teléfono a un palmo de la boca.'),
+    h('details', { class: 'help' }, h('summary', {}, 'Grabar sólo con el texto'), plainRecorder(p)));
+}
+
+function plainRecorder(p) {
+  const status = h('p', { class: 'muted' });
+  let rec, stream;
+  const btn = h('button', { class: 'rec' }, '● Grabar');
+  btn.onclick = async () => {
     if (rec?.state === 'recording') { rec.stop(); return; }
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch { return toast('Permite el micrófono para grabar la voz.', 'err'); }
-    chunks = [];
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch { toast('Permite el micrófono para grabar la voz.', 'err'); return; }
+    const chunks = [];
     rec = new MediaRecorder(stream);
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     rec.onstop = async () => {
       stream.getTracks().forEach((tr) => tr.stop());
-      recBtn.textContent = '● Grabar otra vez'; recBtn.classList.remove('on');
-      const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+      btn.textContent = '● Grabar'; btn.classList.remove('on');
       try {
-        const buf = await new AudioContext().decodeAudioData(await blob.arrayBuffer());
-        p.voiceDur = buf.duration;
-        await ST.saveVoice(S.session, p.id, blob);
-        await ST.deleteVoice(S.session, `${p.id}~orig`).catch(() => {});
-        delete p.voiceEnh;
-        await save();
-        route();
-        toast(`Voz grabada · ${p.voiceDur.toFixed(1)} s. Puedes mejorarla abajo.`);
-      } catch { toast('No se pudo leer la grabación. Intenta otra vez.', 'err'); }
+        await finishTake(p, new Blob(chunks, { type: rec.mimeType || 'audio/webm' }));
+        route(); toast(`Voz grabada · ${p.voiceDur.toFixed(1)} s`);
+      } catch (e) { toast(e.message, 'err'); }
     };
     rec.start();
-    t0 = Date.now();
-    recBtn.textContent = '■ Detener'; recBtn.classList.add('on');
-    const tick = setInterval(() => { if (rec.state !== 'recording') return clearInterval(tick); status.textContent = `Grabando… ${((Date.now() - t0) / 1000).toFixed(0)} s`; }, 300);
+    const t0 = Date.now();
+    btn.textContent = '■ Detener'; btn.classList.add('on');
+    const tick = setInterval(() => { if (rec.state !== 'recording') { clearInterval(tick); return; } status.textContent = `Grabando… ${((Date.now() - t0) / 1000).toFixed(0)} s`; }, 300);
   };
+  return h('div', {}, h('div', { class: 'prompter' }, SC.phrases(p).map((x) => h('p', {}, x))), btn, status);
+}
+
+// 🎯 See the reel with its voice and move any phrase a tenth of a second.
+function syncBox(p) {
+  const list = SC.phrases(p);
+  const has = SY.validMarks(p.marks, list.length, p.voiceDur);
+  const pv = h('div', {});
+  const rows = h('div', { class: 'sync' });
+  const show = (from) => pv.replaceChildren(preview(p, { compact: true, from }));
+  const paint = () => {
+    const times = SC.phraseTimes(p, p.voiceDur);
+    rows.replaceChildren(...list.map((x, i) => {
+      const move = async (d) => {
+        p.marks = SY.nudge(times.map((y) => Math.max(0, y.start - SY.LEAD)), i, d, p.voiceDur);
+        await save(); paint(); show(SY.LEAD + p.marks[i]);
+      };
+      return h('div', { class: 'srow' }, h('button', { class: 'st', onclick: () => show(times[i].start) }, h('b', {}, `${times[i].start.toFixed(1)} s`), h('span', {}, x)),
+        i ? [h('button', { class: 'ghost small', 'aria-label': 'Antes', onclick: () => move(-0.1) }, '−'), h('button', { class: 'ghost small', 'aria-label': 'Después', onclick: () => move(0.1) }, '+')] : null);
+    }));
+  };
+  show(); paint();
   return h('div', {},
-    h('div', { class: 'card' }, h('h3', {}, 'Lee con calma, una frase tras otra'), prompter, h('div', { class: 'row center' }, recBtn), status,
-      p.voiceDur ? h('button', { class: 'link', onclick: async () => { await ST.deleteVoice(S.session, p.id); await ST.deleteVoice(S.session, `${p.id}~orig`).catch(() => {}); p.voiceDur = 0; delete p.voiceEnh; await save(); route(); } }, 'Quitar la voz') : null),
-    p.voiceDur ? enhanceCard(p) : null,
-    h('p', { class: 'fine' }, 'Consejo: graba en un lugar sin eco, con el teléfono a un palmo de la boca. Las escenas y los subtítulos se reparten según lo que dura tu voz.'),
-    h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/video`) }, 'Siguiente: video ›')));
+    h('p', { class: 'fine' }, has ? 'Cada escena entra cuando empieza su frase.' : 'Las escenas se reparten según el largo de cada frase. Para que sigan tu voz, graba sobre el video.'),
+    pv, h('details', { class: 'help' }, h('summary', {}, 'Ajustar la sincronía frase por frase'), rows,
+      has ? h('button', { class: 'link', onclick: async () => { delete p.marks; await save(); route(); } }, 'Repartir automáticamente') : null));
+}
+
+// 🗣 The script read by ElevenLabs with the user's own key.
+function elevenCard(p, c) {
+  const el = c.eleven || {};
+  if (!el.key) {
+    return h('div', { class: 'card' }, h('h3', {}, '🗣 Voz con ElevenLabs'),
+      h('p', { class: 'fine' }, 'Conecta tu clave y la IA lee el guion con la voz que elijas, ya sincronizada con las animaciones.'),
+      h('button', { class: 'ghost', onclick: () => go('#/ajustes/voz') }, 'Conectar mi clave ›'));
+  }
+  const n = EL.speechText(SC.phrases(p), el.model || EL.DEFAULT_MODEL, c.lang).text.length;
+  const left = h('span', {});
+  EL.credits(el.key).then((x) => { if (x) left.textContent = ` Te quedan ${x.left.toLocaleString('es')} créditos.`; });
+  return h('div', { class: 'card' }, h('h3', {}, '🗣 Voz con ElevenLabs'),
+    voicePicker(el), h('p', { class: 'fine' }, `Este guion tiene ${n} caracteres; gasta hasta 1 crédito por cada uno.`, left),
+    h('button', { class: 'primary', onclick: async () => {
+      if (p.voiceDur && !confirm('Esto reemplaza la voz actual del reel. ¿Continuar?')) return;
+      const now = cfg().eleven;
+      const ok = await busy('Creando la voz…', async (log) => {
+        log(now.voiceName || 'ElevenLabs');
+        const r = await EL.speak(now, SC.phrases(p), c.lang);
+        let marks = r.marks, secs;
+        if (!marks) { // no usable times in the reply: guess them by length and move each to the nearest pause
+          const buf = await EN.decode(r.blob);
+          secs = buf.duration;
+          marks = SY.snapMarks(SC.phraseTimes({ ...p, marks: null }, secs).map((x) => x.start - SY.LEAD), SY.levels(buf.getChannelData(0), buf.sampleRate));
+        }
+        await setVoice(p, r.blob, { src: `ElevenLabs · ${now.voiceName || 'voz'}`, marks, secs });
+        return true;
+      });
+      if (ok) { toast('✔ Voz lista y sincronizada. Escúchala con ▶'); route(); }
+    } }, '✨ Crear la voz'));
+}
+
+const setEleven = (patch) => { S.data.settings.eleven = { ...(S.data.settings.eleven || {}), ...patch }; return save(); };
+
+function voicePicker(el) {
+  const box = h('div', {}, h('p', { class: 'muted' }, 'Leyendo tus voces…'));
+  const model = h('select', { onchange: async (e) => { await setEleven({ model: e.target.value }); } }, EL.MODELS.map(([v, l]) => h('option', { value: v, selected: v === (el.model || EL.DEFAULT_MODEL) }, l)));
+  const byId = (why) => h('div', {}, h('p', { class: 'note warn' }, why),
+    field('ID de la voz (elevenlabs.io › Voices › ⋯ › Copy voice ID)', h('input', { value: el.voice || '', autocapitalize: 'none', onchange: async (e) => { await setEleven({ voice: e.target.value.trim(), voiceName: 'voz propia' }); toast('Voz guardada'); } })));
+  EL.voices(el.key).then(async (list) => {
+    if (!list.length) { box.replaceChildren(byId('Tu cuenta no tiene voces guardadas.')); return; }
+    let cur = list.find((v) => v.id === el.voice);
+    if (!cur) { cur = list[0]; await setEleven({ voice: cur.id, voiceName: cur.name }); }
+    const audio = new Audio();
+    const opt = (v) => h('option', { value: v.id, selected: v.id === cur.id }, `${v.name}${v.accent ? ` · ${v.accent}` : ''}`);
+    const group = (l, vs) => (vs.length ? h('optgroup', { label: l }, vs.map(opt)) : null);
+    const sel = h('select', { onchange: async (e) => { audio.pause(); cur = list.find((v) => v.id === e.target.value); await setEleven({ voice: cur.id, voiceName: cur.name }); } },
+      group('Mis voces', list.filter((v) => v.own)), group('Voces de ElevenLabs', list.filter((v) => !v.own)));
+    const sample = () => {
+      if (!cur.sample) { toast('Esta voz no tiene muestra.'); return; }
+      if (!audio.paused) { audio.pause(); return; }
+      audio.src = cur.sample; audio.play().catch(() => toast('No se pudo reproducir la muestra.', 'err'));
+    };
+    box.replaceChildren(field('Voz', sel), h('button', { class: 'ghost small', onclick: sample }, '▶ Oír muestra'));
+  }).catch((e) => box.replaceChildren(byId(e.message)));
+  return h('div', {}, box, field('Modelo', model));
+}
+
+function elevenView() {
+  const el = cfg().eleven || {};
+  const key = h('input', { type: 'password', placeholder: 'Pega tu clave de ElevenLabs', autocomplete: 'off' });
+  const check = async () => {
+    const k = key.value.trim();
+    if (k.length < 20) { toast('Pega la clave completa.', 'err'); return; }
+    const ok = await busy('Comprobando la clave…', async () => {
+      // A key without the Voices permission can still speak: only a rejected key stops here.
+      try { await EL.voices(k); } catch (e) { if (!/permiso/.test(e.message)) throw e; }
+      await setEleven({ key: k });
+      return true;
+    });
+    if (ok) { toast('✔ ElevenLabs conectado'); route(); }
+  };
+  return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Voz con ElevenLabs')),
+    h('div', { class: 'card' },
+      el.key ? [h('p', { class: 'ok' }, `✔ Clave guardada (${mask(el.key)})`), voicePicker(el),
+        h('button', { class: 'link danger', onclick: async () => { delete S.data.settings.eleven; await save(); route(); } }, 'Quitar la clave')]
+        : [h('p', {}, 'La IA lee tus guiones con tu cuenta de ElevenLabs. También limpia tu voz grabada o la pasa a otra voz.'),
+          key, h('button', { class: 'primary big', onclick: check }, 'Comprobar y guardar')],
+      h('p', { class: 'fine' }, 'La clave se guarda cifrada en este teléfono y sólo se envía a ElevenLabs. Cada voz gasta créditos de tu cuenta.')),
+    h('details', { class: 'card help', open: !el.key }, h('summary', {}, '¿Cómo saco mi clave?'),
+      h('ol', { class: 'steps' }, h('li', {}, 'Entra a ElevenLabs con tu cuenta. ', ext('https://elevenlabs.io/app/settings/api-keys', 'Abrir')),
+        h('li', {}, 'Toca «Create API Key» y ponle un nombre.'),
+        h('li', {}, 'Activa los permisos Text to Speech, Speech to Speech, Audio Isolation, Voices (lectura) y User (lectura).'),
+        h('li', {}, 'Copia la clave y pégala arriba. Sólo se muestra una vez.')),
+      h('p', { class: 'fine' }, 'Con el plan gratuito, ElevenLabs puede rechazar por API las voces de su biblioteca.')));
 }
 
 // ✨ Mejorar la voz grabada: en el celular (sin IA) o con la PC (IA local voice-enhance o su ElevenLabs).
@@ -501,7 +682,7 @@ function enhanceCard(p) {
       if (!orig) throw new Error('No encuentro la grabación.');
       log('Procesando…');
       const out = await run(orig);
-      const buf = await new AudioContext().decodeAudioData(await out.blob.arrayBuffer());
+      const buf = await EN.decode(out.blob);
       if (!(await ST.loadVoice(S.session, origKey))) await ST.saveVoice(S.session, origKey, orig);
       await ST.saveVoice(S.session, p.id, out.blob);
       p.voiceDur = buf.duration;
@@ -516,10 +697,17 @@ function enhanceCard(p) {
     if (!orig) return;
     await ST.saveVoice(S.session, p.id, orig);
     await ST.deleteVoice(S.session, origKey);
-    p.voiceDur = (await new AudioContext().decodeAudioData(await orig.arrayBuffer())).duration;
+    p.voiceDur = (await EN.decode(orig)).duration;
     delete p.voiceEnh; await save(); route();
     toast('Volviste a la grabación original.');
   };
+  const elBox = h('div', { class: 'col' });
+  if (c.eleven?.key) {
+    const run = (label, m) => () => apply(`${label}…`, (blob) => EL.enhance(cfg().eleven, m, blob));
+    elBox.append(h('button', { class: 'ghost', onclick: run('ElevenLabs: aislando tu voz', 'isolate') }, '🎧 ElevenLabs · aislar mi voz'),
+      h('button', { class: 'ghost', onclick: run('ElevenLabs: cambiando la voz', 'voice') }, '🗣 ElevenLabs · pasar a la voz elegida'),
+      h('p', { class: 'fine' }, 'Usan créditos de tu cuenta de ElevenLabs. La voz se elige arriba.'));
+  }
   if (EN.relayBase(c)) {
     pcBox.append(h('p', { class: 'fine' }, 'Revisando qué puede hacer tu PC…'));
     EN.pcStatus(c).then((st) => {
@@ -539,7 +727,7 @@ function enhanceCard(p) {
     h('h3', {}, '✨ Mejorar la voz'),
     ab, info,
     h('button', { class: 'ghost', onclick: () => apply('Limpiando la voz en el celular…', EN.quickClean) }, '📱 Limpieza rápida (en el celular, sin IA)'),
-    pcBox,
+    elBox, pcBox,
     p.voiceEnh ? h('button', { class: 'link', onclick: restore }, '↺ Volver a la grabación original') : null);
 }
 
@@ -576,7 +764,7 @@ function videoTab(p) {
   const exportIt = async (share) => {
     const blob = await busy('Exportando MP4…', async (log) => {
       const blobV = p.voiceDur ? await ST.loadVoice(S.session, p.id) : null;
-      const voiceBuffer = blobV ? await new AudioContext().decodeAudioData(await blobV.arrayBuffer()) : null;
+      const voiceBuffer = blobV ? await EN.decode(blobV) : null;
       const proj = { ...p, times: SC.phraseTimes(p, p.voiceDur) };
       const images = await loadImages(p);
       return exportMp4(proj, { look: lookOf(p), theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, images }, {
@@ -817,6 +1005,7 @@ function settingsView() {
           await save(); toast('⚡ Máxima potencia activada'); route();
         } }, '⚡ Máxima potencia')) : null,
       out, field('Potencia', powers)),
+    h('div', { class: 'card' }, h('h3', {}, 'Voz'), opt('#/ajustes/voz', '🗣', 'Voz con ElevenLabs', c.eleven?.key ? `Conectado${c.eleven.voiceName ? ` · ${c.eleven.voiceName}` : ''}` : 'Con tu clave: la IA lee el guion o mejora tu voz.', !!c.eleven?.key)),
     h('div', { class: 'card' }, h('h3', {}, 'Canal'), field('Tu cuenta', handle), field('Texto del botón final', closer), field('Nicho', niche), field('Idioma', lang)),
     h('div', { class: 'card' }, h('h3', {}, 'Notificaciones'), field('Aviso diario para publicar (opcional)', daily),
       h('p', { class: 'fine' }, 'Además, cada reel programado en «Publicar» te avisa a su hora.')),
@@ -828,7 +1017,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.1 · código abierto'));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.3 · código abierto'));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.

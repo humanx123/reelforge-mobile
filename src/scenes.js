@@ -3,6 +3,7 @@
 import { ICON_NAMES } from './icons.js';
 import { skillBlock, isOn } from './skills.js';
 import { askJson, POWERS } from './llm.js';
+import { LEAD, validMarks } from './sync.js';
 
 export const KINDS = ['hook', 'stat', 'icon', 'compare', 'list', 'warning', 'process', 'cta'];
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
@@ -13,12 +14,16 @@ const wordsOf = (s) => String(s).split(/\s+/).filter(Boolean).length;
 
 // When each phrase is on screen. With a recorded voice the phrases share its length by word count;
 // without one they follow a natural speaking pace (about 2.7 words per second).
-export function phraseTimes(p, voiceDuration = 0) {
+// `p.marks` (a voice recorded over the video, or the times ElevenLabs returns) puts each scene exactly on its phrase.
+export function phraseTimes(p, voiceDuration = 0, { pace = 2.7 } = {}) {
   const list = phrases(p);
+  if (voiceDuration && validMarks(p.marks, list.length, voiceDuration)) {
+    return list.map((text, i) => ({ text, start: LEAD + p.marks[i], end: LEAD + (p.marks[i + 1] ?? voiceDuration) }));
+  }
   const w = list.map((x) => Math.max(2, wordsOf(x)));
   const total = w.reduce((a, b) => a + b, 0);
-  const speech = voiceDuration > 2 ? voiceDuration - 0.4 : total / 2.7;
-  let t = 0.25;
+  const speech = voiceDuration > 2 ? voiceDuration - 0.4 : total / pace;
+  let t = LEAD;
   return list.map((text, i) => {
     const d = (w[i] / total) * speech;
     const r = { text, start: t, end: t + d };

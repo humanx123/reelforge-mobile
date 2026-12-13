@@ -215,3 +215,23 @@ input.code { font-size: 26px; letter-spacing: .3em; text-align: center; font-wei
 .look canvas { width: 100%; display: block; border-radius: 10px; }
 .look span { display: block; font-size: 11.5px; font-weight: 700; line-height: 1.2; padding: 6px 2px 4px; text-align: center; color: var(--text); }
 .look.on { border-color: var(--accent); }
+
+/* 🎬 Grabar sobre el video */
+.take { position: fixed; inset: 0; z-index: 30; background: #080507; display: flex; flex-direction: column; gap: 10px; padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px); }
+.tk-top { display: flex; justify-content: space-between; align-items: center; font-variant-numeric: tabular-nums; }
+.tk-top b.live { color: var(--err); }
+.tk-stage { flex: 1; min-height: 0; position: relative; }
+.tk-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.tk-count { position: absolute; inset: 0; display: grid; place-content: center; font-size: 120px; font-weight: 900; color: #fff; text-shadow: 0 4px 40px #000; }
+.tk-read { min-height: 118px; text-align: center; display: grid; align-content: center; gap: 6px; }
+.tk-now { font-size: 23px; font-weight: 800; line-height: 1.25; margin: 0; }
+.tk-next { color: var(--muted); font-size: 14px; margin: 0; }
+.take .rec:disabled { opacity: .55; }
+
+.sync { margin: 10px 0; }
+.srow { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
+.srow .st { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; text-align: left; background: none; border: 0; padding: 4px 0; color: var(--text); }
+.srow .st b { color: var(--accent2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.srow .st span { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow .small { min-width: 42px; }
+[hidden] { display: none !important; }

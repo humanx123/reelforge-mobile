@@ -58,7 +58,7 @@ export async function pcEnhance(c, method, blob) {
 // Quick on-phone cleanup: cuts rumble under 85 Hz, evens the level with a compressor and brings the peak to −1 dB.
 // No AI: it does not remove noise, it only makes the voice clearer and steadier.
 export async function quickClean(blob) {
-  const src = await new AudioContext().decodeAudioData(await blob.arrayBuffer());
+  const src = await decode(blob);
   const rate = src.sampleRate;
   const ctx = new OfflineAudioContext(1, src.length, rate);
   const node = ctx.createBufferSource(); node.buffer = src;
@@ -75,7 +75,12 @@ export async function quickClean(blob) {
   return { blob: wav(d, rate), label: 'Limpieza rápida en el celular', warnings: [], attribution: 'filtros del celular (sin IA)' };
 }
 
-function wav(samples, rate) {
+// Any recording or download as plain samples. The offline context needs no closing and does not touch the speaker.
+export async function decode(blob) {
+  return new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer());
+}
+
+export function wav(samples, rate) {
   const buf = new ArrayBuffer(44 + samples.length * 2);
   const v = new DataView(buf);
   const w = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
