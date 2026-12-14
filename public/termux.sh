@@ -5,7 +5,7 @@
 # Con «-s -- --botones» además deja que la app ReelForge abra este servidor con sus botones (ajuste
 # allow-external-apps de Termux; Android pide permiso aparte para cada app).
 # Código: https://github.com/humanx123/reelforge-mobile/tree/main/termux
-SHA256=879f807d694234fcf3b451dacd7fc7a7dfd4472d688c75c0f6e6e7fb5167894a
+SHA256=c2fb1152b27dce3b46ad0b5078e7ad24105db6c848833465bff129995cf9c621
 SITE="${REELFORGE_SITE:-https://humanx123.github.io/reelforge-mobile}"
 
 say() { printf '\033[1;35m▸\033[0m %s\n' "$1"; }

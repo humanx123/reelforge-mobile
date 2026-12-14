@@ -235,7 +235,7 @@ const clean = (s) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
 // Opens the page where the key is made. Without Termux's helper, the person copies the address.
 async function visit(url) {
   say(color(36, url));
-  if (!TERMUX || !await yes('¿Abro esa página para crear la clave?')) return;
+  if (!TERMUX || /^n/i.test((await ask('¿Abro esa página? (Enter = sí, n = no): ')).trim())) return;
   say(openUrl(url) ? 'Crea la clave, cópiala y vuelve a Termux. Para pegar: mantén pulsada la pantalla › Paste.' : 'No pude abrir el navegador: copia la dirección de arriba.');
 }
 const askKey = (again) => ask(`${again ? 'Pégala otra vez' : 'Pega la clave'} (no se muestra; Enter sola = volver al menú): `, { hidden: true });
