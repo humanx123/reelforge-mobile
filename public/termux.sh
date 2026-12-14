@@ -2,6 +2,8 @@
 # ReelForge: tu propio servidor de IA en el teléfono, con Termux.
 #   curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash
 # Instala Node y FreeLLMAPI (ya empaquetado, ~4 MB) en ~/.reelforge y el comando «reelforge».
+# Con «-s -- --botones» además deja que la app ReelForge abra este servidor con sus botones (ajuste
+# allow-external-apps de Termux; Android pide permiso aparte para cada app).
 # Código: https://github.com/humanx123/reelforge-mobile/tree/main/termux
 SHA256=3a3494136eff4146664589aef3f5ef562b8747706f8cc9d95b00674e842596f7
 SITE="${REELFORGE_SITE:-https://humanx123.github.io/reelforge-mobile}"
@@ -13,12 +15,22 @@ apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force
 
 main() {
   set -eu
-  local base="$HOME/.reelforge" termux='' bindir wizard=1 was=''
-  [ "${1:-}" != "--sin-asistente" ] || wizard=''
+  local base="$HOME/.reelforge" termux='' bindir wizard=1 was='' buttons='' a
+  for a in "$@"; do case "$a" in --sin-asistente) wizard='' ;; --botones) buttons=1 ;; esac; done
   case "${PREFIX:-}" in *com.termux*) termux=1 ;; esac
 
   if [ -n "$termux" ]; then
     bindir="$PREFIX/bin"
+    if [ -n "$buttons" ]; then
+      local props="$HOME/.termux/termux.properties"
+      mkdir -p "$HOME/.termux"
+      touch "$props"
+      if ! grep -Eq '^[[:space:]]*allow-external-apps[[:space:]]*=[[:space:]]*true' "$props"; then
+        sed -i -E '/^[[:space:]]*allow-external-apps[[:space:]]*=/d' "$props"
+        printf '\nallow-external-apps = true\n' >> "$props"
+        say "Los botones de ReelForge ya pueden abrir este servidor."
+      fi
+    fi
     if ! node_ok; then
       say "Instalando Node (puede tardar unos minutos)…"
       apt_get update || die "Termux no pudo leer sus repositorios. Si lo instalaste de Google Play, usa el de F-Droid. Si no, ejecuta «termux-change-repo» y repite."
