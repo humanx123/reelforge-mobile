@@ -28,15 +28,17 @@ public class TermuxPlugin extends Plugin {
     static final String RUN = "com.termux.permission.RUN_COMMAND";
     private static final String TERMUX = "com.termux";
     private static final String INSTALL = "curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash -s -- --botones";
+    // Termux closes the session as soon as the command ends: without a pause nobody could read the result.
+    private static final String PAUSE = "{ printf '\\nPulsa Enter para cerrar. '; read -r _ < /dev/tty; }";
     private static final Map<String, String> COMMANDS = Map.of(
-        "instalar", INSTALL,
+        "instalar", INSTALL + " || " + PAUSE,
         // «Abrir» also repairs: without the server it installs it.
-        "abrir", "if command -v reelforge >/dev/null; then reelforge; else " + INSTALL + "; fi",
-        "claves", "reelforge claves && reelforge conectar",
-        "panel", "reelforge panel",
-        "probar", "reelforge probar",
-        "actualizar", "reelforge actualizar",
-        "apagar", "reelforge detener"
+        "abrir", "if command -v reelforge >/dev/null; then reelforge; else " + INSTALL + "; fi || " + PAUSE,
+        "claves", "reelforge claves && reelforge conectar || " + PAUSE,
+        "panel", "reelforge panel; " + PAUSE,
+        "probar", "reelforge probar; " + PAUSE,
+        "actualizar", "reelforge actualizar; " + PAUSE,
+        "apagar", "reelforge detener; " + PAUSE
     );
 
     private PackageInfo termux() {

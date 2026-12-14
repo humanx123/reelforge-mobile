@@ -29,7 +29,7 @@
       <a class="btn" href="https://github.com/humanx123/reelforge-mobile/releases/latest/download/ReelForge.apk">Descargar APK para Android</a>
       <a class="btn line" href="#guia">Ver cómo se usa</a>
     </div>
-    <p class="small">Versión 1.7.0, 14 MB, Android 6 o más nuevo. Gratis y sin anuncios. <br>¿Estás en una computadora? <a href="../">Usa la versión web</a>.</p>
+    <p class="small">Versión 1.7.1, 14 MB, Android 6 o más nuevo. Gratis y sin anuncios. <br>¿Estás en una computadora? <a href="../">Usa la versión web</a>.</p>
   </div>
   <figure class="phone demo">
     <video id="demo" src="img/demo.mp4" poster="img/poster.webp" muted loop playsinline preload="metadata" aria-label="Reel de ejemplo sobre el corazón de la ballena azul, exportado desde ReelForge"></video>
@@ -106,13 +106,13 @@
             <li>En la app, ve a <b>Ajustes › Servidor en este teléfono (Termux)</b>.</li>
             <li>Si no tienes Termux, toca <b>Descargar Termux</b>. Se abre su página en F-Droid: baja hasta <b>Download APK</b>, ábrelo al terminar e instálalo. La versión de Google Play está limitada.</li>
             <li>Regresa a ReelForge. El botón ya dice <b>Instalar FreeLLMAPI</b>: tócalo y acepta el permiso que pide Android.</li>
-            <li>Sólo la primera vez, Termux exige que pegues tú el comando. Toca <b>Copiar comando y abrir Termux</b>, mantén pulsada la pantalla, elige <b>Paste</b> y pulsa Enter. Tarda unos minutos, según tu conexión. Si Android pregunta si Termux puede seguir en segundo plano, acepta.</li>
+            <li>Sólo la primera vez, Termux exige que pegues tú el comando. Toca <b>Copiar comando y abrir Termux</b>, mantén pulsada la pantalla, elige <b>Paste</b> y pulsa Enter. Tarda unos minutos, según tu conexión. Si Android pregunta si Termux puede seguir en segundo plano o enviar notificaciones, acepta.</li>
             <li>En el menú, escribe <b>1</b> para Gemini o <b>2</b> para Groq y pega tu clave. Con <b>7</b> usas tu propia IA, como Ollama o LM Studio. Escribe <b>0</b> al terminar.</li>
             <li>Termux abre ReelForge y pregunta si quieres usar ese servidor. Toca <b>OK</b>.</li>
           </ol>
           <div class="shots in"><a href="img/t-descargar.webp"><img loading="lazy" src="img/t-descargar.webp" alt="Pantalla Servidor en este teléfono con el botón Descargar Termux" width="360" height="800"><span>Si falta Termux</span></a><a href="img/t-instalar.webp"><img loading="lazy" src="img/t-instalar.webp" alt="La misma pantalla con Termux instalado y el botón Instalar FreeLLMAPI" width="360" height="800"><span>Ya instalado</span></a></div>
           <div class="shots in"><a href="img/t-pegar.webp"><img loading="lazy" src="img/t-pegar.webp" alt="Instrucciones para copiar el comando y pegarlo en Termux" width="360" height="800"><span>Sólo la primera vez</span></a><a href="img/t-menu.webp"><img loading="lazy" src="img/t-menu.webp" alt="Menú de claves de ReelForge en Termux" width="360" height="640"><span>El menú en Termux</span></a></div>
-          <p>Desde entonces lo manejas con los botones de la app: <b>Abrir FreeLLMAPI</b>, <b>Claves</b>, <b>Panel</b>, <b>Actualizar</b> y <b>Apagar</b>.</p>
+          <p>Desde entonces lo manejas con los botones de la app: <b>Abrir FreeLLMAPI</b>, <b>Claves</b>, <b>Panel</b>, <b>Actualizar</b> y <b>Apagar</b>. Cada uno muestra su resultado en Termux; pulsa Enter para cerrarlo.</p>
           <p>¿Prefieres hacerlo a mano? Pega esto en Termux:</p>
           <div class="cmd"><code id="cmd">curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash -s -- --botones</code><button type="button" data-copy="#cmd">Copiar</button></div>
           <p class="small">«--botones» activa en Termux el ajuste que permite a ReelForge lanzar sus acciones. Quítalo si no quieres usar los botones.</p>

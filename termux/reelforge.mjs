@@ -319,6 +319,7 @@ async function panel() {
   await login();
   const c = conf();
   say(`Panel: ${color(36, origin())}\n  Usuario:    ${c.usuario}\n  Contraseña: ${c.clavePanel}`);
+  if (process.stdin.isTTY) await ask('\nCópialos y pulsa Enter para abrirlo en el navegador: ');
   openUrl(origin());
 }
 
