@@ -1,3 +1,5 @@
+@font-face { font-family: Nunito; font-weight: 800; font-display: swap; src: url('./nunito-800.woff2') format('woff2'); }
+@font-face { font-family: Nunito; font-weight: 900; font-display: swap; src: url('./nunito-900.woff2') format('woff2'); }
 :root {
   --bg: #0b0709; --panel: #15101300; --card: #161114; --line: #2a2126; --text: #f6f1f3; --muted: #9c9096;
   --accent: #ff5a2a; --accent2: #ff8a3d; --ok: #22c55e; --err: #ff4d4d; --r: 18px;
@@ -271,3 +273,24 @@ input.code { font-size: 26px; letter-spacing: .3em; text-align: center; font-wei
 .note.paste { margin: 14px 0; }
 .row.wrap { flex-wrap: wrap; }
 .row.wrap > * { flex: 1 1 40%; }
+
+/* ── 1.8: illustrated scenes, hidden phrases, music ── */
+.seg.wide { flex: 1 1 100%; margin: 0; }
+.lines { display: grid; gap: 6px; margin-top: 10px; }
+.line { display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; align-items: center; text-align: left; padding: 10px 12px; min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: #100c0e; font-size: 14px; }
+.line i { font-style: normal; }
+.line small { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.line.off span { opacity: .55; }
+.dpicks { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.dpick { display: grid; justify-items: center; gap: 4px; padding: 8px; min-width: 76px; border: 1px solid var(--line); border-radius: 14px; background: #2b1f57; }
+.dpick.sm { min-width: 0; padding: 4px; }
+.dpick small { color: #d9d0f5; font-size: 11px; }
+.dib { display: block; }
+.dnone { width: 54px; height: 54px; display: grid; place-items: center; font-size: 26px; color: #b9aee0; }
+.sheet { position: fixed; inset: 0; z-index: 15; background: rgba(8,5,7,.7); display: flex; align-items: flex-end; justify-content: center; }
+.sheetin { width: 100%; max-width: 640px; max-height: 88dvh; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 22px 22px 0 0; padding: 16px 16px calc(16px + var(--safe-b)); }
+.dgridp { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 8px; overflow-y: auto; margin: 12px 0; min-height: 120px; }
+.dcell { display: grid; justify-items: center; align-content: start; gap: 4px; padding: 8px 4px; border-radius: 12px; background: #2b1f57; }
+.dcell small { color: #d9d0f5; font-size: 11px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.askrow { display: flex; gap: 8px; align-items: center; }
+.askrow input { flex: 1; min-width: 0; }

@@ -72,3 +72,6 @@ footer { display: flex; flex-wrap: wrap; gap: 12px 28px; max-width: 1180px; marg
   html { scroll-padding-top: 124px; } .step { padding-bottom: 60px; } .shots { gap: 14px; } .shots a, .shots.in a { width: 46%; max-width: 210px; } .full { padding: 28px 22px; gap: 28px; } .full > a { width: 210px; margin: 0 auto; } .btn:not(.sm) { width: 100%; text-align: center; } .shots.three { width: auto; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .kara span { animation: none; } }
+
+.st h4 { font-size: 1.15rem; margin: 34px 0 8px; scroll-margin-top: 90px; }
+.keys { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: .95em; } .keys th { text-align: left; font-weight: 600; color: var(--ceniza); } .keys th, .keys td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--linea); vertical-align: top; } .keys td:first-child { white-space: nowrap; } .keys td:last-child { color: var(--ceniza); }

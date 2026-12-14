@@ -3,6 +3,7 @@
 // a group means «the AI decides». Pure data and functions.
 import { ACTIONS, SHOTS, CUTS, PLACES } from './director.js';
 import { LOOKS } from './looks.js';
+import { PALETTES } from './props.js';
 
 export const SECONDS = [15, 30, 45, 60, 90];
 export const MIN_SECONDS = 10, MAX_SECONDS = 120;
@@ -19,7 +20,8 @@ export const ANIMS = {
   datos: { name: 'Datos y comparaciones', icon: '📊', kinds: ['stat', 'compare'] },
   pasos: { name: 'Listas y pasos', icon: '📋', kinds: ['list', 'process'] },
 };
-export const DEFAULTS = { seconds: 30, pace: 'normal', look: 'auto', theme: '', motion: 'cine', anims: [], shots: [], places: [], cuts: [] };
+export const DEFAULTS = { seconds: 30, pace: 'normal', look: 'auto', theme: '', motion: 'cine', pal: 'auto', anims: [], shots: [], places: [], cuts: [] };
+export const MOTIONS = { ilustrado: '🎨 Ilustrado', cine: '🎥 Cine 3D', simple: '✏️ Simple' };
 
 const pick = (list, table) => [...new Set(Array.isArray(list) ? list : [])].filter((k) => Object.hasOwn(table, k));
 export function cleanOptions(o) {
@@ -29,7 +31,8 @@ export function cleanOptions(o) {
     pace: Object.hasOwn(PACES, x.pace) ? x.pace : 'normal',
     look: Object.hasOwn(LOOKS, x.look) ? x.look : 'auto',
     theme: typeof x.theme === 'string' ? x.theme : '',
-    motion: x.motion === 'simple' ? 'simple' : 'cine',
+    motion: Object.hasOwn(MOTIONS, x.motion || '') ? x.motion : 'cine',
+    pal: Object.hasOwn(PALETTES, x.pal || '') ? x.pal : 'auto',
     anims: pick(x.anims, ANIMS), shots: pick(x.shots, SHOTS), places: pick(x.places, PLACES), cuts: pick(x.cuts, CUTS),
   };
 }
@@ -82,11 +85,11 @@ export function scriptBlock(o) {
 Opciones elegidas por el usuario (mandan sobre cualquier otra regla):
 - Duración: ${b.seconds} segundos. Gancho + cuerpo + cierre suman entre ${b.min} y ${b.max} palabras. Cuéntalas.
 - Ritmo ${PACES[c.pace].name.toLowerCase()}: el cuerpo tiene ${b.body} ${b.body === 1 ? 'frase' : 'frases'} de unas ${b.per} palabras. Cada frase será una escena animada.
-- Gancho de máximo ${b.hook} palabras y cierre de máximo ${b.cta}.${c.look === 'auto' ? '' : `\n- Estilo visual: «${LOOKS[c.look].name}». El tono de las frases combina con ese estilo.`}${c.anims.length ? `\n- Animaciones que se verán: ${named(c.anims, ANIMS)}. Escribe frases que se puedan mostrar así${lim.actions ? ` (acciones disponibles: ${named(lim.actions, ACTIONS)})` : ''}.${c.anims.includes('datos') ? ' Usa una cifra o una comparación sólo si es cierta y la conoces.' : ''}${c.anims.includes('pasos') ? ' Incluye una frase que enumere 2 o 3 cosas, o que cuente pasos.' : ''}${c.anims.includes('personajes') ? ' Nombra a los dos protagonistas de cada acción.' : ''}` : ''}${c.places.length ? `\n- Ocurre en: ${named(c.places, PLACES)}.` : ''}${c.shots.length ? `\n- Tomas de cámara: ${named(c.shots, SHOTS)}. Escribe detalles que luzcan con ellas.` : ''}
+- Gancho de máximo ${b.hook} palabras y cierre de máximo ${b.cta}.${c.look === 'auto' || c.motion === 'ilustrado' ? '' : `\n- Estilo visual: «${LOOKS[c.look].name}». El tono de las frases combina con ese estilo.`}${c.anims.length ? `\n- Animaciones que se verán: ${named(c.anims, ANIMS)}. Escribe frases que se puedan mostrar así${lim.actions ? ` (acciones disponibles: ${named(lim.actions, ACTIONS)})` : ''}.${c.anims.includes('datos') ? ' Usa una cifra o una comparación sólo si es cierta y la conoces.' : ''}${c.anims.includes('pasos') ? ' Incluye una frase que enumere 2 o 3 cosas, o que cuente pasos.' : ''}${c.anims.includes('personajes') ? ' Nombra a los dos protagonistas de cada acción.' : ''}` : ''}${c.places.length ? `\n- Ocurre en: ${named(c.places, PLACES)}.` : ''}${c.shots.length ? `\n- Tomas de cámara: ${named(c.shots, SHOTS)}. Escribe detalles que luzcan con ellas.` : ''}
 - La narración nunca menciona el estilo, la cámara, las animaciones ni la duración.
 `;
 }
-export const lookBlock = (o) => (cleanOptions(o).look === 'auto'
+export const lookBlock = (o) => (cleanOptions(o).look === 'auto' && cleanOptions(o).motion !== 'ilustrado'
   ? `,\n "look": "el estilo visual que mejor le va al tema, uno de: ${Object.entries(LOOKS).map(([k, L]) => `${k} (${L.name})`).join(', ')}"` : '');
 
 export function boardBlock(o) {
@@ -105,6 +108,7 @@ export function boardBlock(o) {
 // One line that says what was chosen.
 export function summary(o) {
   const c = cleanOptions(o);
+  if (c.motion === 'ilustrado') return [`${c.seconds} s`, `ritmo ${PACES[c.pace].name.toLowerCase()}`, 'Ilustrado', c.pal === 'auto' ? 'la IA elige los colores' : PALETTES[c.pal].name].join(' · ');
   return [`${c.seconds} s`, `ritmo ${PACES[c.pace].name.toLowerCase()}`, c.look === 'auto' ? 'la IA elige el estilo' : LOOKS[c.look].name,
     c.anims.length ? c.anims.map((k) => ANIMS[k].name.toLowerCase()).join(' + ') : 'todas las animaciones',
     c.motion === 'simple' ? 'sin cámara' : c.shots.length ? `${c.shots.length} ${c.shots.length === 1 ? 'toma' : 'tomas'}` : 'todas las tomas'].join(' · ');

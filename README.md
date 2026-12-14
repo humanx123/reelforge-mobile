@@ -16,14 +16,32 @@ curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash
 
 Para activar también los botones de la app, termina el comando con `| bash -s -- --botones`: pone `allow-external-apps = true` en Termux, y Android sigue pidiendo tu permiso para cada app.
 
-Instala [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) dentro del teléfono, crea su clave, te deja agregar las tuyas (Gemini, Groq, Cerebras, Mistral, OpenRouter, NVIDIA) **o tu propia IA** (Ollama, LM Studio o cualquier servidor compatible con OpenAI) y conecta la app con un toque. El servidor sólo escucha en `127.0.0.1` (salvo que actives `reelforge red`), guarda las claves cifradas y no activa servicios de terceros por su cuenta.
+Instala [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) dentro del teléfono, crea su clave, te deja agregar todas las que quieras (ver abajo) **o tu propia IA** (Ollama, LM Studio o cualquier servidor compatible con OpenAI) y conecta la app con un toque. El servidor sólo escucha en `127.0.0.1` (salvo que actives `reelforge red`), guarda las claves cifradas y no activa servicios de terceros por su cuenta.
 
 | Comando | Para qué |
 | --- | --- |
 | `reelforge` | Menú de claves y conexión con la app |
+| `reelforge claves` | Agregar o quitar claves; el menú sigue abierto hasta que escribes `0` |
+| `reelforge claves claude` | Ir directo a un proveedor, por nombre |
 | `reelforge iniciar` / `reelforge detener` | Encender o apagar (enciéndelo después de reiniciar el teléfono) |
 | `reelforge conectar` | Volver a vincular la app |
 | `reelforge quitar` | Borrar el servidor y sus claves |
+
+### Agregar más APIs, Claude incluido
+1. En la app toca **Ajustes › Servidor en este teléfono › 🔑 Claves**, o escribe `reelforge claves` en Termux.
+2. Escribe el número o el nombre del proveedor. Termux ofrece abrir la página donde se crea la clave.
+3. Copia la clave, vuelve y pégala (no se muestra). Se comprueba antes de guardarse; si falla, puedes pegarla otra vez.
+4. El menú vuelve a salir para agregar otra. Escribe `0` al terminar y, en la app, toca **⚡ Máxima potencia**.
+
+| Grupo | Proveedores |
+| --- | --- |
+| Claude y los más fuertes | Claude (Anthropic), OpenRouter con saldo, Experiential Labs, Vercel AI Gateway, ChatGPT (OpenAI), DeepSeek |
+| Con plan gratis | Gemini, Groq, NVIDIA NIM, OpenRouter (modelos gratis), Cerebras, Mistral, Z.ai, Cohere, Hugging Face, Cloudflare Workers AI |
+| `m` | 27 más de la lista de FreeLLMAPI |
+| `o` | Cualquier otra API compatible con OpenAI: su dirección y tu clave |
+| `p` | Tu propia IA en la red |
+
+La API de Anthropic se paga por uso. El menú recomienda el Sonnet más nuevo, que cuesta menos que Opus. Los precios y cupos gratis de cada servicio cambian: revísalos en su página.
 
 El código está en [`termux/`](termux) y [`public/termux.sh`](public/termux.sh).
 
@@ -32,10 +50,12 @@ En **Ajustes › Claude o ChatGPT** pega tu clave API de Anthropic u OpenAI y to
 
 ## Qué hace
 1. **Guion**: a partir de un tema, y opcionalmente una fuente o tus notas.
-   - En **Crear** eliges antes la **duración** (15 a 90 s u otra), el **ritmo**, el **estilo visual**, los **tipos de animación** y las **tomas, lugares y cortes**. El guion y las escenas se escriben para eso; lo que no elijas lo decide la IA.
+   - En **Crear** eliges antes la **duración** (15 a 90 s u otra), el **ritmo**, cómo se anima (**Ilustrado**, **Cine 3D** o **Simple**), los **colores** y los **tipos de animación**. El guion y las escenas se escriben para eso; lo que no elijas lo decide la IA.
    - Con **variaciones A/B del gancho**, para elegir el más fuerte o probarlos como trial reels.
+   - **➕ Más diálogo o contenido**: amplía el guion con diálogo, contexto, un ejemplo o detalle de los datos. Cada frase se puede **mostrar en pantalla o sólo narrar**.
 2. **Escenas**: la IA planea una escena por frase.
-   - La app las dibuja con ilustraciones que se trazan solas, contadores, comparaciones con barras, listas, procesos, avisos y un botón final con tu cuenta.
+   - **🎨 Ilustrado** (el modo inicial): una metáfora visual por frase, con dibujos grandes que actúan en 15 tipos de escena. Si la biblioteca no tiene un dibujo, la IA lo crea y la app lo limpia y lo revisa. El programa mide el plan y le pide a la IA corregir sólo las escenas flojas, para sacar más de los modelos gratis.
+   - Puedes cambiar dibujos, titular y tipo de escena, o pedir **🎲 Otra idea**.
    - Los subtítulos son karaoke y pintan en color las palabras clave.
 3. **Voz**: tres formas de ponerla, siempre sincronizada con las animaciones.
    - **🎬 Grabar sobre el video**: el reel corre en pantalla completa mientras lees la frase de abajo.
@@ -50,7 +70,7 @@ En **Ajustes › Claude o ChatGPT** pega tu clave API de Anthropic u OpenAI y to
      - A la IA sólo le llegan las mediciones y el guion, nunca el audio. Si no responde, se aplican los criterios fijos de las skills y la app lo avisa.
      - La duración no cambia, así que las animaciones siguen sincronizadas.
    - La grabación original se conserva: comparas **A/B** y puedes volver a ella. El resultado es automático, así que escúchalo antes de usarlo.
-4. **Video**: exporta un MP4 vertical de 1080×1920 a 30 fps, con tu voz y una música ambiental original. Lo guarda o lo comparte directo a YouTube, Instagram, TikTok o Facebook.
+4. **Video**: exporta un MP4 vertical de 1080×1920 a 30 fps, con tu voz y **🎵 música según el mood**: la IA escribe una partitura original (acordes, melodía, ritmo) y la app la toca, sin muestras ni canciones de terceros. Lo guarda o lo comparte directo a YouTube, Instagram, TikTok o Facebook.
 5. **Publicar**: genera título, descripción, hashtags y un comentario fijado, con un texto distinto para cada red.
    - **Programación**: elige fecha, hora y redes; el teléfono te avisa con una notificación cuando toca publicar. Además hay un recordatorio diario opcional.
 6. **Producción**: todos tus reels con su descripción y estado (**borrador, listo, programado, publicado**), con filtros. Abajo se listan los videos guardados en el teléfono.
@@ -58,7 +78,7 @@ En **Ajustes › Claude o ChatGPT** pega tu clave API de Anthropic u OpenAI y to
 
 **Todo se guarda en el celular**: proyectos, voz, fotos y videos. Puedes abrir un archivo del teléfono como fuente del guion y poner una foto de tu galería de fondo en cada escena.
 
-**21 estilos de animación**, con vista previa de tu propio reel en cada uno: Limpio, Letrero neón, Tipografía cinética, Cartel suizo, Líneas en B/N, Cómic, Pizarra de gis, Libreta a pluma, Crayón infantil, Papel recortado, Acuarela, Arcade 8 bits, Terminal, Synthwave, VHS, Retro años 70, Plano técnico, Bloques 3D, Cristal, Espacio y Microscopio. Cambiar de estilo no gasta IA.
+**21 estilos de animación** en Cine 3D y Simple, con vista previa de tu propio reel en cada uno: Limpio, Letrero neón, Tipografía cinética, Cartel suizo, Líneas en B/N, Cómic, Pizarra de gis, Libreta a pluma, Crayón infantil, Papel recortado, Acuarela, Arcade 8 bits, Terminal, Synthwave, VHS, Retro años 70, Plano técnico, Bloques 3D, Cristal, Espacio y Microscopio. Cambiar de estilo no gasta IA.
 
 **Dirección de cine**: cada escena ocurre en un escenario 3D (estudio, dentro del cuerpo, ciudad, laboratorio, naturaleza, mar, espacio o red de datos), los personajes actúan (laten, chocan, se multiplican, se rompen, se protegen…) y una cámara los filma con 10 tipos de toma y 8 cortes. La IA lo dirige con las skills «Dirección de cámara» y «Puesta en escena creativa»; sin IA también funciona. En *Escenas* puedes cambiar lugar, acción, tomas y corte, pulsar «🎲 Otra dirección» o volver a «Simple».
 
@@ -122,4 +142,5 @@ cd cloud && npx wrangler deploy   # servidor personal (Cloudflare Worker + KV)
 cd android && ./gradlew assembleRelease
 ```
 - La firma del APK se lee de `~/.reelforge-mobile/keystore.properties`, o de la ruta que indique `RF_KEYSTORE_PROPS`. Nunca se guarda en el repositorio.
-- Las ilustraciones, la música y el diseño son originales. Licencia MIT.
+- `node termux/empaquetar.mjs --solo-comando` actualiza el comando `reelforge` dentro del paquete de Termux sin recompilar el servidor.
+- Las ilustraciones, la música y el diseño son originales. La letra [Nunito](https://github.com/googlefonts/nunito) usa la licencia SIL OFL 1.1 (`src/nunito-OFL.txt`). Licencia MIT.

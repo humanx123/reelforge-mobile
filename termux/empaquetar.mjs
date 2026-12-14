@@ -1,6 +1,7 @@
 // Builds public/termux/servidor.tgz: FreeLLMAPI (pinned commit) in one file + its panel + the `reelforge` command,
 // so the phone downloads ~4 MB and compiles nothing. It also writes the package's SHA-256 into public/termux.sh.
 //   node termux/empaquetar.mjs [folder with a FreeLLMAPI clone already installed]
+//   node termux/empaquetar.mjs --solo-comando   keeps the server already packed and only updates reelforge.mjs
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,6 +19,16 @@ const win = process.platform === 'win32';
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'inherit', shell: win && cmd === 'npm' });
 
 const work = mkdtempSync(join(tmpdir(), 'rf-termux-'));
+const out = join(work, 'app');
+const dest = join(ROOT, 'public/termux');
+const tgz = join(dest, 'servidor.tgz');
+const tar = win ? `${process.env.SystemRoot}\\System32\\tar.exe` : 'tar';
+mkdirSync(out);
+if (process.argv[2] === '--solo-comando') {
+  execFileSync(tar, ['-xzf', tgz, '-C', out], { stdio: 'inherit' });
+  pack();
+  process.exit(0);
+}
 let src = process.argv[2] && resolve(process.argv[2]);
 if (!src) {
   src = join(work, 'src');
@@ -30,8 +41,6 @@ if (at !== COMMIT) throw new Error(`FreeLLMAPI está en ${at}, se esperaba ${COM
 run('npm', ['run', 'build', '-w', 'client'], src);
 
 const { build } = await import(pathToFileURL(createRequire(join(src, 'package.json')).resolve('esbuild')).href);
-const out = join(work, 'app');
-mkdirSync(out);
 let patched = 0, quiet = 0;
 await build({
   entryPoints: [join(src, 'server/src/index.ts')], outfile: join(out, 'servidor.mjs'), absWorkingDir: src,
@@ -59,20 +68,22 @@ if (quiet !== 1) throw new Error('No se encontró la activación automática: re
 if (patched !== 1) throw new Error('No se encontró la línea de SQLite: revisa server/src/db/index.ts');
 cpSync(join(src, 'client/dist'), join(out, 'panel'), { recursive: true });
 cpSync(join(src, 'LICENSE'), join(out, 'LICENSE-FreeLLMAPI'));
-cpSync(join(HERE, 'reelforge.mjs'), join(out, 'reelforge.mjs'));
 writeFileSync(join(out, 'VERSION'), `${VERSION}\n`);
 writeFileSync(join(out, 'package.json'), '{ "type": "module", "private": true }\n');
 
 const leak = readFileSync(join(out, 'servidor.mjs'), 'latin1').match(/[A-Z]:[\\/]+Users[\\/]+\w+/);
 if (leak) throw new Error(`El paquete contiene una ruta personal: ${leak[0]}`);
 
-const dest = join(ROOT, 'public/termux');
-mkdirSync(dest, { recursive: true });
-const tgz = join(dest, 'servidor.tgz');
-rmSync(tgz, { force: true });
-execFileSync(win ? `${process.env.SystemRoot}\\System32\\tar.exe` : 'tar', ['-czf', tgz, '-C', out, '.'], { stdio: 'inherit' });
-const sha = createHash('sha256').update(readFileSync(tgz)).digest('hex');
-const sh = join(ROOT, 'public/termux.sh');
-writeFileSync(sh, readFileSync(sh, 'utf8').replace(/^SHA256=.*$/m, `SHA256=${sha}`));
-rmSync(work, { recursive: true, force: true });
-console.log(`✔ ${tgz} · ${(readFileSync(tgz).length / 1e6).toFixed(1)} MB · ${sha}`);
+pack();
+
+function pack() {
+  cpSync(join(HERE, 'reelforge.mjs'), join(out, 'reelforge.mjs'));
+  mkdirSync(dest, { recursive: true });
+  rmSync(tgz, { force: true });
+  execFileSync(tar, ['-czf', tgz, '-C', out, '.'], { stdio: 'inherit' });
+  const sha = createHash('sha256').update(readFileSync(tgz)).digest('hex');
+  const sh = join(ROOT, 'public/termux.sh');
+  writeFileSync(sh, readFileSync(sh, 'utf8').replace(/^SHA256=.*$/m, `SHA256=${sha}`));
+  rmSync(work, { recursive: true, force: true });
+  console.log(`✔ ${tgz} · ${(readFileSync(tgz).length / 1e6).toFixed(1)} MB · ${sha}`);
+}

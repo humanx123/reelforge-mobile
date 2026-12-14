@@ -5,6 +5,7 @@ import { LOOKS, resolve, enterScene, paintInk, onColor } from './looks.js';
 import { direct, hash, rng } from './director.js';
 import { limitsOf } from './options.js';
 import { drawStage, cameraOf, cutMove, cutEnter, cutOver } from './stage.js';
+import { drawIllustrated } from './illus.js';
 
 export const W = 1080;
 export const H = 1920;
@@ -380,6 +381,7 @@ function subtitles(ctx, sc, lt, dur, th) {
 }
 
 export function drawFrame(ctx, proj, t, opts = {}) {
+  if (proj.motion === 'ilustrado') { drawIllustrated(ctx, proj, t, opts); return; }
   const look = LOOKS[opts.look] || LOOKS.limpio;
   const th = resolve(opts.look, THEMES[opts.theme] || THEMES.brasa);
   // Hand-made styles move on fewer frames, like stop-motion; subtitles always follow the voice.
@@ -445,7 +447,7 @@ export function drawFrame(ctx, proj, t, opts = {}) {
     ctx.restore();
   }
   ctx.globalAlpha = out;
-  subtitles(ctx, sc, lt, times[idx].end - start, th);
+  if (!sc.mute) subtitles(ctx, sc, lt, times[idx].end - start, th);
   ctx.globalAlpha = 1;
   if (look.over) { ctx.save(); look.over(ctx, tt); ctx.restore(); }
   const total = (times[times.length - 1]?.end ?? 1) + 1.6;

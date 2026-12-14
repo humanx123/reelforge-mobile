@@ -54,7 +54,7 @@ export async function complete(cfg, prompt, { signal, log = () => {}, temperatur
   if (!cfg.baseUrl) throw new Error('Conecta tu motor de IA en Ajustes.');
   const direct = directOf(cfg.baseUrl);
   const models = modelChain(cfg.model);
-  let last;
+  let last, plainTemp = false;
   for (let attempt = 0; attempt <= WAITS.length; attempt++) {
     if (attempt) {
       log(`${direct ? DIRECT[direct].label : 'El servidor'} está saturado (${last.message}). Reintento ${attempt}/${WAITS.length}…`);
@@ -74,7 +74,7 @@ export async function complete(cfg, prompt, { signal, log = () => {}, temperatur
       }
       const r = await fetch(`${cfg.baseUrl}/chat/completions`, {
         method: 'POST', headers: headers(cfg), signal: tm.signal, ...lan(cfg.baseUrl),
-        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature }),
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], ...(plainTemp ? {} : { temperature }) }),
       });
       const text = await r.text();
       if (r.status === 401 || r.status === 403) throw Object.assign(new Error('La clave de FreeLLMAPI no es válida. Revísala en Ajustes › Motor.'), { fatal: true });
@@ -83,6 +83,9 @@ export async function complete(cfg, prompt, { signal, log = () => {}, temperatur
         if (r.status >= 500 || r.status === 429) continue;
         let msg = text.slice(0, 160);
         try { const j = JSON.parse(text); msg = j.error?.message || j.error || msg; } catch {}
+        // Some strong models take no temperature, and one model of the list can be gone: the next try solves both.
+        if (r.status === 400 && !plainTemp && /temperature/i.test(msg)) { plainTemp = true; last = new Error(`${model}: ${msg}`); continue; }
+        if ([400, 404].includes(r.status) && models.length > 1 && attempt < WAITS.length) { last = new Error(`${model}: ${msg}`); continue; }
         throw Object.assign(new Error(r.status === 424 ? msg : `El servidor respondió ${r.status}: ${msg}`), { fatal: true });
       }
       const out = JSON.parse(text)?.choices?.[0]?.message?.content;
@@ -144,13 +147,27 @@ export async function connect(input, apiKey) {
 }
 
 // The strongest models the server has available, best first, ending in "auto" as the safety net.
-const RANK = [/fable|opus/i, /nemotron.*ultra|deepseek.*(v4|r2)|kimi.*k[23]|qwen3.*(235|480)|gpt-?5|gemini.*(pro|3)/i, /sonnet|mistral.*large|llama.*(4|3\.3.*70)|glm.*4\.[5-9]|gpt-oss-120/i];
+const RANK = [/fable|opus|claude.*sonnet/i, /nemotron.*ultra|deepseek.*(v[4-9]|r2)|kimi.*k[2-9]|qwen-?[3-9].*(235|480|max)|gpt-?[5-9]|gemini.*(pro|[3-9])|glm.*[5-9](\.\d)?$|grok-?[4-9]/i, /sonnet|mistral.*large|llama.*(4|3\.3.*70)|glm.*4\.[5-9]|gpt-oss-120/i];
 export function rankModels(list, max = 4) {
-  const score = (id) => { if (/flash|mini|lite|nano|small|tiny|\b[0-9]b\b/i.test(id)) return 9; const i = RANK.findIndex((re) => re.test(id)); return i < 0 ? 9 : i; };
+  const score = (id) => { if (/flash|\bmini\b|lite|nano|small|tiny|\b[0-9]b\b|\bbatch\b|image|\btts\b|embed|transcri|\blive\b|audio/i.test(id)) return 9; const i = RANK.findIndex((re) => re.test(id)); return i < 0 ? 9 : i; };
   const best = list.filter((m) => m.available !== false && m.id !== 'auto').map((m) => m.id)
     .filter((id) => score(id) < 9).sort((a, b) => score(a) - score(b)).slice(0, max);
   return [...best, 'auto'].join(', ');
 }
+
+// «auto» lets the server pick any free model. For writing and directing, the strongest ones it has go first.
+const ranked = new Map();
+export async function strongest(cfg) {
+  if (!cfg.baseUrl || directOf(cfg.baseUrl) || cfg.power === 'rapida' || modelChain(cfg.model).join() !== 'auto') return cfg;
+  const was = ranked.get(cfg.baseUrl);
+  if (was && Date.now() - was.at < 600000) return { ...cfg, model: was.model };
+  try {
+    const model = rankModels(await listModels(cfg), 3);
+    ranked.set(cfg.baseUrl, { at: Date.now(), model });
+    return { ...cfg, model };
+  } catch { return cfg; }
+}
+export const forgetRank = () => ranked.clear();
 
 export async function testEngine(cfg) {
   const t0 = performance.now();

@@ -174,75 +174,213 @@ function ask(text, { hidden = false } = {}) {
 const yes = async (q) => /^s/i.test(await ask(`${q} (s/n): `));
 
 // ── provider keys ──
-const PROVIDERS = [
-  ['google', 'Google Gemini', 'https://aistudio.google.com/apikey', '«Create API key» › copia la clave'],
-  ['groq', 'Groq', 'https://console.groq.com/keys', '«Create API Key» › copia (empieza con gsk_)'],
+// [id, name, page with the key, how, note]. Ids are FreeLLMAPI's own platforms; an object in their place is an
+// OpenAI-compatible address that is saved as a custom endpoint, with the models the person chooses.
+const STRONG = [
+  [{ base: 'https://api.anthropic.com/v1', best: /sonnet/i }, 'Claude (Anthropic)', 'https://platform.claude.com/settings/keys', '«Create Key» (empieza con sk-ant-) y agrega saldo en Billing', 'de pago · la mejor calidad'],
+  [{ base: 'https://openrouter.ai/api/v1', best: /^anthropic\/claude.*sonnet/i, show: /^(anthropic|openai|google|deepseek|x-ai|moonshotai|qwen|z-ai)\//i }, 'OpenRouter con saldo: Claude, GPT, Gemini Pro', 'https://openrouter.ai/settings/keys', '«Create Key» (empieza con sk-or-) y agrega saldo en Credits', 'de pago · una clave para todos'],
+  ['experiential', 'Experiential Labs', 'https://platform.experientiallabs.ai', 'crea tu cuenta y una clave API', 'Claude con créditos mensuales, según FreeLLMAPI'],
+  [{ base: 'https://ai-gateway.vercel.sh/v1', best: /^anthropic\/claude.*sonnet/i, show: /^(anthropic|openai|google|deepseek|xai|moonshotai|alibaba|zai)\//i }, 'Vercel AI Gateway: Claude, GPT, Gemini', 'https://vercel.com/docs/ai-gateway/authentication', 'en tu panel de Vercel: AI Gateway › API Keys › crea una clave', 'con saldo · mira si tu cuenta trae crédito gratis'],
+  [{ base: 'https://api.openai.com/v1', best: /^gpt-\d+(\.\d+)?$/i, show: /^(gpt-|o\d)/i }, 'ChatGPT (OpenAI)', 'https://platform.openai.com/api-keys', '«Create new secret key» (empieza con sk-) y agrega saldo en Billing', 'de pago'],
+  [{ base: 'https://api.deepseek.com/v1', best: /./ }, 'DeepSeek', 'https://platform.deepseek.com/api_keys', '«Create new API key» (empieza con sk-) y agrega saldo', 'de pago · económico'],
+];
+const FREE = [
+  ['google', 'Google Gemini', 'https://aistudio.google.com/apikey', '«Create API key» › copia la clave', 'empieza por aquí'],
+  ['groq', 'Groq', 'https://console.groq.com/keys', '«Create API Key» › copia (empieza con gsk_)', 'muy rápido'],
+  ['nvidia', 'NVIDIA NIM', 'https://build.nvidia.com/settings/api-keys', '«Generate API Key» (empieza con nvapi-)', 'modelos grandes'],
+  ['openrouter', 'OpenRouter (modelos gratis)', 'https://openrouter.ai/settings/keys', '«Create Key» (empieza con sk-or-)'],
   ['cerebras', 'Cerebras', 'https://cloud.cerebras.ai/platform', '«API Keys» › «Generate API Key» (empieza con csk-)'],
   ['mistral', 'Mistral', 'https://console.mistral.ai/api-keys', 'plan gratis «Experiment» › «Create new key»'],
-  ['openrouter', 'OpenRouter', 'https://openrouter.ai/settings/keys', '«Create Key» (empieza con sk-or-)'],
-  ['nvidia', 'NVIDIA NIM', 'https://build.nvidia.com/settings/api-keys', '«Generate API Key» (empieza con nvapi-)'],
+  ['zhipu', 'Z.ai (GLM)', 'https://z.ai/manage-apikey/apikey-list', '«Create a new API key» › copia'],
+  ['cohere', 'Cohere', 'https://dashboard.cohere.com/api-keys', 'copia la «Trial key»'],
+  ['huggingface', 'Hugging Face', 'https://huggingface.co/settings/tokens', '«Create new token» con permiso de Inference Providers (empieza con hf_)'],
+  ['cloudflare', 'Cloudflare Workers AI', 'https://dash.cloudflare.com/?to=/:account/workers-ai', 'copia tu Account ID y crea un token de Workers AI'],
 ];
+// The rest of FreeLLMAPI's list that writes text. The notes are the ones FreeLLMAPI gives.
+const MORE = [
+  ['ollama', 'Ollama Cloud', 'https://ollama.com/settings/keys'],
+  ['opencode', 'OpenCode Zen', 'https://opencode.ai/auth', 0, 'de pago'],
+  ['requesty', 'Requesty', 'https://www.requesty.ai'],
+  ['sail', 'Sail Research', 'https://app.sailresearch.com', 0, 'crédito mensual; pide método de pago'],
+  ['electronhub', 'ElectronHub', 'https://app.electronhub.ai', 0, 'créditos semanales'],
+  ['router9', 'Router9', 'https://www.router9.com', 0, 'créditos mensuales'],
+  ['silvr', 'SilvR AI', 'https://dashboard.silvrai.net', 0, 'cupo diario'],
+  ['septor', 'Septor Labs', 'https://septorlabs.com/dashboard', 0, 'cupo diario'],
+  ['clod', 'CLōD', 'https://app.clod.io', 0, 'cupo diario'],
+  ['lucidity', 'Lucidity Composite', 'https://composite.lucidity.sh', 0, 'cupo diario'],
+  ['airforce', 'Api.Airforce', 'https://api.airforce', 0, 'una petición por minuto'],
+  ['dreamprompting', 'DreamPrompting', 'https://dreamprompting.com', 0, 'cupo diario'],
+  ['logfare', 'Logfare', 'https://logfare.ai'],
+  ['radeon', 'AMD Radeon Cloud', 'https://developer.amd.com.cn/radeon/tokenfactory'],
+  ['agnes', 'Agnes AI', 'https://platform.agnes-ai.com'],
+  ['routeway', 'Routeway', 'https://routeway.ai'],
+  ['bazaarlink', 'BazaarLink', 'https://bazaarlink.ai'],
+  ['aion', 'Aion Labs', 'https://www.aionlabs.ai'],
+  ['navy', 'NavyAI', 'https://api.navy'],
+  ['nara', 'NaraRouter', 'https://router.bynara.id'],
+  ['sealion', 'SEA-LION', 'https://sea-lion.ai'],
+  ['orcarouter', 'OrcaRouter', 'https://www.orcarouter.ai'],
+  ['unorouter', 'UnoRouter', 'https://unorouter.com'],
+  ['anyapi', 'AnyAPI', 'https://anyapi.ai'],
+  ['llm7', 'LLM7', 'https://llm7.io'],
+  ['pollinations', 'Pollinations', 'https://enter.pollinations.ai'],
+  ['reka', 'Reka', 'https://platform.reka.ai', 0, 'saldo prepagado'],
+];
+const MAIN = [...STRONG, ...FREE];
 const STATUS = { healthy: '✔ funciona', rate_limited: '✔ funciona (límite alcanzado por ahora)', invalid: '✖ la clave no es válida', error: '⚠ no se pudo comprobar', unknown: '… sin comprobar' };
-const nameOf = (k) => (k.platform === 'custom' ? `Mi IA (${k.label || k.baseUrl || 'propia'})` : PROVIDERS.find((p) => p[0] === k.platform)?.[1] || k.platform);
+const nameOf = (k) => (k.platform !== 'custom' ? [...MAIN, ...MORE].find((p) => p[0] === k.platform)?.[1] || k.platform
+  : STRONG.some((p) => p[1] === k.label) ? k.label : `Mi IA (${k.label || k.baseUrl || 'propia'})`);
+const clean = (s) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
 
-async function addKey([id, name, url, how]) {
-  say(`\n${bold(name)}: ${how}\n${color(36, url)}`);
-  if (TERMUX && await yes('¿Abro esa página?')) openUrl(url);
-  const key = await ask('Pega la clave (no se muestra; Enter sola = cancelar): ', { hidden: true });
-  if (!key) return;
-  const added = await api('POST', '/api/keys', { platform: id, key, label: 'ReelForge' });
-  say('Comprobando…');
-  const { status } = await api('POST', `/api/health/check/${added.id}`).catch(() => ({ status: 'error' }));
-  if (status === 'invalid') {
+// Opens the page where the key is made. Without Termux's helper, the person copies the address.
+async function visit(url) {
+  say(color(36, url));
+  if (!TERMUX || !await yes('¿Abro esa página para crear la clave?')) return;
+  say(openUrl(url) ? 'Crea la clave, cópiala y vuelve a Termux. Para pegar: mantén pulsada la pantalla › Paste.' : 'No pude abrir el navegador: copia la dirección de arriba.');
+}
+const askKey = (again) => ask(`${again ? 'Pégala otra vez' : 'Pega la clave'} (no se muestra; Enter sola = volver al menú): `, { hidden: true });
+
+async function addKey([id, name, url, how, note]) {
+  say(`\n${bold(name)}${note ? ` · ${note}` : ''}\n${how || 'Crea tu cuenta, busca «API Keys» y crea una clave.'}`);
+  await visit(url);
+  if (typeof id === 'object') return addEndpoint({ ...id, name });
+  let account = '';
+  if (id === 'cloudflare' && !(account = await ask('Account ID (Enter sola = volver al menú): '))) return;
+  for (let again = false; ; again = true) {
+    const key = await askKey(again);
+    if (!key) return;
+    const added = await api('POST', '/api/keys', { platform: id, key: account && !key.includes(':') ? `${account}:${key}` : key, label: 'ReelForge' });
+    say('Comprobando…');
+    const { status } = await api('POST', `/api/health/check/${added.id}`).catch(() => ({ status: 'error' }));
+    if (status !== 'invalid') return (status === 'error' ? warn : ok)(`${name} guardado · ${STATUS[status] || status}`);
     await api('DELETE', `/api/keys/${added.id}`);
-    return warn(`${name} rechazó esa clave. No se guardó.`);
+    warn(`${name} rechazó esa clave. No se guardó.`);
   }
-  (status === 'error' ? warn : ok)(`${name} guardado · ${STATUS[status] || status}`);
-}
-async function addOwn() {
-  say(`\n${bold('Mi propia IA')}: cualquier servidor compatible con OpenAI.\nEjemplos: http://127.0.0.1:11434/v1 (Ollama en este teléfono) · http://192.168.1.50:1234/v1 (LM Studio en tu PC)`);
-  let baseUrl = await ask('Dirección: ');
-  if (!baseUrl) return;
-  if (!/^https?:\/\//i.test(baseUrl)) baseUrl = `http://${baseUrl}`;
-  baseUrl = baseUrl.replace(/\/+$/, '');
-  const apiKey = await ask('Clave (Enter si no usa): ', { hidden: true });
-  let found = [];
-  try {
-    const r = await api('POST', '/api/keys/custom/discover-models', { baseUrl, apiKey });
-    found = (r.models || []).map((m) => m.id || m.modelId || m).filter((x) => typeof x === 'string');
-  } catch (e) { warn(e.message); }
-  if (found.length) say(`Modelos: ${found.slice(0, 20).join(', ')}${found.length > 20 ? '…' : ''}`);
-  const which = await ask(found.length ? 'Cuáles uso, separados por coma (Enter = todos): ' : 'Nombre del modelo: ');
-  const models = which ? which.split(',').map((x) => x.trim()).filter(Boolean) : found.slice(0, 50);
-  if (!models.length) return warn('Sin modelo no se puede guardar.');
-  await api('POST', '/api/keys/custom', { baseUrl, apiKey, models, label: new URL(baseUrl).host });
-  ok(`Guardada con ${models.length} modelo${models.length > 1 ? 's' : ''}.`);
 }
 
-async function keysMenu() {
+// ── any OpenAI-compatible address ──
+const NOT_CHAT = /embed|whisper|tts|stt\b|image|imagine|video|voice|dall-e|moderation|audio|realtime|\blive\b|transcri|sora|rerank|guard|\bbatch\b|decisions|^~/i;
+const newest = (a, b) => b.localeCompare(a, 'en', { numeric: true });
+async function discover(baseUrl, apiKey) {
+  const r = await api('POST', '/api/keys/custom/discover-models', { baseUrl, apiKey });
+  return (r.models || []).map((m) => m.id || m.modelId || m).filter((x) => typeof x === 'string' && !NOT_CHAT.test(x));
+}
+async function chooseModels(found, best, show) {
+  // Dated copies go last: the plain name is the one the provider keeps current.
+  const dated = (id) => /-\d{8}$|-\d{4}-\d\d-\d\d$|-latest$|:/.test(id);
+  const family = (id) => { const i = [/claude/i, /gpt-/i, /gemini/i, /deepseek|kimi|qwen|glm|grok/i].findIndex((re) => re.test(id)); return (i < 0 ? 4 : i) + (/flash|\bmini\b|nano|lite|haiku/i.test(id) ? 10 : 0); };
+  const order = (l) => l.sort((a, b) => dated(a) - dated(b) || family(a) - family(b) || newest(a, b));
+  const hot = best ? order(found.filter((id) => best.test(id))) : [];
+  const list = [...hot, ...order(found.filter((id) => !hot.includes(id) && (!show || show.test(id))))];
+  const top = list.slice(0, 25);
+  say('\nModelos que ofrece tu cuenta:');
+  top.forEach((id, i) => say(`  ${String(i + 1).padStart(2)}) ${id}${hot.length && i === 0 ? color(32, ' · recomendado') : ''}`));
+  if (list.length > top.length) say(`  … y ${list.length - top.length} más: escribe su nombre completo`);
+  const which = await ask(hot.length ? 'Números o nombres separados por coma (Enter = el recomendado): ' : 'Números o nombres separados por coma (Enter = todos): ');
+  if (!which) return hot.length ? [hot[0]] : list.slice(0, 50);
+  return [...new Set(which.split(',').map((x) => x.trim()).filter(Boolean).map((x) => (/^\d+$/.test(x) ? top[x - 1] : x)).filter(Boolean))];
+}
+async function saveEndpoint(baseUrl, apiKey, models, label) {
+  if (!models.length) return warn('Sin modelo no se puede guardar.');
+  const { keyId } = await api('POST', '/api/keys/custom', { baseUrl, apiKey, models, label });
+  // Some services list their models to anybody: only a real (tiny) request tells whether the key works.
+  say('Haciendo una prueba corta…');
+  const bad = await api('POST', '/api/keys/custom/probe', { keyId }).then(() => '', (e) => { if (e.status === undefined) throw e; return e.message; });
+  if (/\b(401|403)\b|unauthori|invalid.*key|authentication/i.test(bad)) {
+    await api('DELETE', `/api/keys/${keyId}`);
+    return warn(`${label} rechazó esa clave. No se guardó.\n  ${bad}`);
+  }
+  const what = models.length === 1 ? models[0] : `${models.length} modelos`;
+  if (bad) warn(`${label} guardado con ${what}, pero la prueba falló. Si la cuenta es nueva, revisa que tenga saldo.\n  ${bad}`);
+  else ok(`${label} funciona · ${what}`);
+  return true;
+}
+async function addEndpoint({ base, name, best, show }) {
+  for (let again = false; ; again = true) {
+    const key = await askKey(again);
+    if (!key) return;
+    say('Comprobando…');
+    let found;
+    try { found = await discover(base, key); } catch (e) { if (e.status === undefined) throw e; warn(`${name} no aceptó esa clave: ${e.message}`); continue; }
+    if (!found.length) { warn('Esa cuenta no ofrece modelos de texto.'); continue; }
+    if (await saveEndpoint(base, key, await chooseModels(found, best, show), name)) return;
+  }
+}
+async function addOther(own) {
+  say(own ? `\n${bold('Mi propia IA')}: en este teléfono, en tu PC o en tu red.\nEjemplos: http://127.0.0.1:11434/v1 (Ollama en este teléfono) · http://192.168.1.50:1234/v1 (LM Studio en tu PC)`
+    : `\n${bold('Otra API')}: cualquier servicio «compatible con OpenAI». Busca en su documentación la «base URL»; suele terminar en /v1.`);
+  if (!own) {
+    const page = await ask('Página donde se crea la clave (Enter si ya la tienes): ');
+    if (page) await visit(/^https?:\/\//i.test(page) ? page : `https://${page}`);
+  }
+  let baseUrl = await ask('Dirección de la API (Enter sola = volver al menú): ');
+  if (!baseUrl) return;
+  if (!/^https?:\/\//i.test(baseUrl)) baseUrl = `${own ? 'http' : 'https'}://${baseUrl}`;
+  baseUrl = baseUrl.replace(/\/(chat\/completions|models)?\/*$/, '').replace(/\/+$/, '');
+  if (!URL.canParse(baseUrl)) return warn('Esa dirección no es válida.');
+  const apiKey = await ask(own ? 'Clave (Enter si no usa): ' : 'Pega la clave (no se muestra): ', { hidden: true });
+  const found = await discover(baseUrl, apiKey).catch((e) => { warn(e.message); return []; });
+  const models = found.length ? await chooseModels(found) : (await ask('Nombre del modelo (Enter sola = volver al menú): ')).split(',').map((x) => x.trim()).filter(Boolean);
+  if (!models.length) return;
+  await saveEndpoint(baseUrl, apiKey, models, new URL(baseUrl).host);
+}
+
+const row = (p, i) => `  ${String(i).padStart(2)}) ${p[1]}${p[4] ? color(2, ` · ${p[4]}`) : ''}`;
+async function moreMenu() {
+  say(`\n${bold('Más proveedores de FreeLLMAPI')}`);
+  MORE.forEach((p, i) => say(row(p, i + 1)));
+  warn('Varios son servicios pequeños de terceros: reciben el texto que generes. No les mandes nada privado.');
+  const p = pickProvider(await ask('Número o nombre (Enter = volver): '), MORE);
+  if (p) await addKey(p);
+}
+function pickProvider(n, list) {
+  if (!n) return null;
+  if (/^\d+$/.test(n)) return list[n - 1] || null;
+  const q = clean(n);
+  return q.length > 2 ? [...list, ...MAIN, ...MORE].find((p) => clean(p[1]).includes(q) || p[0] === q) || null : null;
+}
+async function removeMenu(list) {
+  if (!list.length) return warn('No hay claves que quitar.');
+  list.forEach((k, i) => say(`  ${i + 1}) ${nameOf(k)}`));
+  const k = list[Number(await ask('Cuál quito (Enter = ninguna): ')) - 1];
+  if (k) { await api('DELETE', `/api/keys/${k.id}`); ok('Quitada.'); }
+}
+async function keyless() {
+  warn('Son servicios gratuitos de terceros: reciben el texto que generes. No les mandes nada privado.');
+  if (await yes('¿Activarlos?')) { await api('POST', '/api/keys/keyless-available/enable'); ok('Activados.'); }
+}
+
+// Stays open until the person writes 0, so several keys go in one visit. «reelforge claves claude» goes straight to one.
+async function keysMenu(direct) {
   await login();
   for (;;) {
     const list = await keys();
-    say(`\n${bold('Claves de tu servidor')} (se guardan cifradas en este teléfono)`);
-    if (list.length) list.forEach((k) => say(`  · ${nameOf(k)}  ${STATUS[k.status] || k.status || ''}`));
-    else say('  todavía no hay ninguna');
-    say('\nAgregar:');
-    PROVIDERS.forEach((p, i) => say(`  ${i + 1}) ${p[1]}${i < 2 ? ' · gratis, de las más fáciles' : ''}`));
-    say('  7) Mi propia IA (Ollama, LM Studio u otra dirección)\n  8) Activar servicios que no piden clave\n  9) Quitar una clave\n  0) Listo');
-    say(color(2, 'Claude y ChatGPT se conectan directo en la app: Ajustes › Claude o ChatGPT.'));
-    const n = await ask('Número: ');
-    if (n === '0' || n === '') return;
+    let n = direct; direct = '';
+    if (!n) {
+      say(`\n${bold('Claves de tu servidor')} (se guardan cifradas en este teléfono)`);
+      if (list.length) list.forEach((k) => say(`  · ${nameOf(k)}  ${STATUS[k.status] || k.status || ''}`));
+      else say('  todavía no hay ninguna');
+      say(`\n${bold('Claude y los más fuertes')} (mejores guiones y escenas)`);
+      STRONG.forEach((p, i) => say(row(p, i + 1)));
+      say(`\n${bold('Con plan gratis')} (agrega dos o tres: si una llega a su límite, sigue otra)`);
+      FREE.forEach((p, i) => say(row(p, STRONG.length + i + 1)));
+      say(`\n${bold('Otras opciones')}`);
+      say(`   m) Más proveedores (${MORE.length})\n   o) Otra API: abre su página y pega dirección y clave\n   p) Mi propia IA (Ollama, LM Studio…)\n   s) Activar servicios que no piden clave\n   q) Quitar una clave\n   0) Listo`);
+      n = await ask(list.length ? 'Agrega otra, o escribe 0 para terminar: ' : 'Número, letra o nombre: ');
+    }
+    n = n.toLowerCase();
+    if (n === '0' || n === 'listo' || n === 'salir') return;
+    if (!n) continue;
     try {
-      if (PROVIDERS[n - 1]) await addKey(PROVIDERS[n - 1]);
-      else if (n === '7') await addOwn();
-      else if (n === '8') {
-        warn('Son servicios gratuitos de terceros: reciben el texto que generes. No les mandes nada privado.');
-        if (await yes('¿Activarlos?')) { await api('POST', '/api/keys/keyless-available/enable'); ok('Activados.'); }
-      } else if (n === '9') {
-        list.forEach((k, i) => say(`  ${i + 1}) ${nameOf(k)}`));
-        const k = list[Number(await ask('Cuál quito: ')) - 1];
-        if (k) { await api('DELETE', `/api/keys/${k.id}`); ok('Quitada.'); }
-      } else warn('Escribe un número de la lista.');
+      if (n === 'm') await moreMenu();
+      else if (n === 'o') await addOther(false);
+      else if (n === 'p') await addOther(true);
+      else if (n === 's') await keyless();
+      else if (n === 'q') await removeMenu(list);
+      else {
+        const p = pickProvider(n, MAIN);
+        if (p) await addKey(p); else warn('Escribe un número, una letra o un nombre de la lista.');
+      }
     } catch (e) {
       if (!(e instanceof Stop) || /terminal|Cancelado/.test(e.message)) throw e;
       warn(e.message);
@@ -352,7 +490,8 @@ const HELP = `${bold('reelforge')} — tu servidor de IA en el teléfono
   reelforge iniciar    enciende el servidor
   reelforge detener    lo apaga
   reelforge estado     muestra si está encendido y qué claves tiene
-  reelforge claves     agrega o quita claves, o conecta tu propia IA
+  reelforge claves     agrega o quita claves: Claude, Gemini, Groq… u otra API
+  reelforge claves claude   va directo a un proveedor (escribe su nombre)
   reelforge conectar   conecta la app y muestra la dirección y la clave
   reelforge probar     comprueba que la IA responde
   reelforge panel      abre el panel completo de FreeLLMAPI

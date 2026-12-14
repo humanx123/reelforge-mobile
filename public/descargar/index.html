@@ -29,7 +29,7 @@
       <a class="btn" href="https://github.com/humanx123/reelforge-mobile/releases/latest/download/ReelForge.apk">Descargar APK para Android</a>
       <a class="btn line" href="#guia">Ver cómo se usa</a>
     </div>
-    <p class="small">Versión 1.7.1, 14 MB, Android 6 o más nuevo. Gratis y sin anuncios. <br>¿Estás en una computadora? <a href="../">Usa la versión web</a>.</p>
+    <p class="small">Versión 1.8, 14 MB, Android 6 o más nuevo. Gratis y sin anuncios. <br>¿Estás en una computadora? <a href="../">Usa la versión web</a>.</p>
   </div>
   <figure class="phone demo">
     <video id="demo" src="img/demo.mp4" poster="img/poster.webp" muted loop playsinline preload="metadata" aria-label="Reel de ejemplo sobre el corazón de la ballena azul, exportado desde ReelForge"></video>
@@ -43,7 +43,9 @@
   <dl>
     <div><dt>Escribe el guion</dt><dd>Gancho, cuerpo y cierre, con variantes del gancho para elegir la más fuerte. Puedes darle tu propia fuente para que no invente datos.</dd></div>
     <div><dt>Sigue tus indicaciones</dt><dd>Antes de escribir eliges la duración, el ritmo, el estilo y los tipos de animación. Si no eliges, decide la IA.</dd></div>
-    <div><dt>Dibuja cada escena</dt><dd>Escenarios con cámara, personajes que se mueven, contadores y comparaciones. Hay 21 estilos, del neón al papel recortado.</dd></div>
+    <div><dt>Dibuja cada escena</dt><dd>La IA imagina una metáfora para cada frase y la app la dibuja en grande y la anima. Si falta un dibujo, la IA lo crea. También hay cámara 3D con 21 estilos.</dd></div>
+    <div><dt>Agrega más diálogo</dt><dd>Con un toque amplía el texto con diálogo, contexto o ejemplos. Tú eliges si se lee en pantalla o sólo se narra.</dd></div>
+    <div><dt>Compone la música</dt><dd>Una pieza original según el tono del video: misterio, asombro, calma, urgente y otros. Si no te convence, pide otra.</dd></div>
     <div><dt>Usa tu voz</dt><dd>Grabas mientras ves el reel y las animaciones esperan a tu ritmo. Después limpia el ruido dentro del teléfono.</dd></div>
     <div><dt>Prepara la publicación</dt><dd>Título, descripción y hashtags distintos para cada red, y un aviso a la hora que elijas.</dd></div>
   </dl>
@@ -107,12 +109,13 @@
             <li>Si no tienes Termux, toca <b>Descargar Termux</b>. Se abre su página en F-Droid: baja hasta <b>Download APK</b>, ábrelo al terminar e instálalo. La versión de Google Play está limitada.</li>
             <li>Regresa a ReelForge. El botón ya dice <b>Instalar FreeLLMAPI</b>: tócalo y acepta el permiso que pide Android.</li>
             <li>Sólo la primera vez, Termux exige que pegues tú el comando. Toca <b>Copiar comando y abrir Termux</b>, mantén pulsada la pantalla, elige <b>Paste</b> y pulsa Enter. Tarda unos minutos, según tu conexión. Si Android pregunta si Termux puede seguir en segundo plano o enviar notificaciones, acepta.</li>
-            <li>En el menú, escribe <b>1</b> para Gemini o <b>2</b> para Groq y pega tu clave. Con <b>7</b> usas tu propia IA, como Ollama o LM Studio. Escribe <b>0</b> al terminar.</li>
+            <li>En el menú, escribe <b>gemini</b> (gratis) o <b>claude</b> (de pago, la mejor calidad) y pulsa Enter. Termux abre la página donde se crea la clave; cópiala, regresa y pégala. Puedes agregar todas las que quieras: el menú sigue abierto hasta que escribes <b>0</b>.</li>
             <li>Termux abre ReelForge y pregunta si quieres usar ese servidor. Toca <b>OK</b>.</li>
           </ol>
           <div class="shots in"><a href="img/t-descargar.webp"><img loading="lazy" src="img/t-descargar.webp" alt="Pantalla Servidor en este teléfono con el botón Descargar Termux" width="360" height="800"><span>Si falta Termux</span></a><a href="img/t-instalar.webp"><img loading="lazy" src="img/t-instalar.webp" alt="La misma pantalla con Termux instalado y el botón Instalar FreeLLMAPI" width="360" height="800"><span>Ya instalado</span></a></div>
           <div class="shots in"><a href="img/t-pegar.webp"><img loading="lazy" src="img/t-pegar.webp" alt="Instrucciones para copiar el comando y pegarlo en Termux" width="360" height="800"><span>Sólo la primera vez</span></a><a href="img/t-menu.webp"><img loading="lazy" src="img/t-menu.webp" alt="Menú de claves de ReelForge en Termux" width="360" height="640"><span>El menú en Termux</span></a></div>
           <p>Desde entonces lo manejas con los botones de la app: <b>Abrir FreeLLMAPI</b>, <b>Claves</b>, <b>Panel</b>, <b>Actualizar</b> y <b>Apagar</b>. Cada uno muestra su resultado en Termux; pulsa Enter para cerrarlo.</p>
+          <p>¿Quieres agregar Claude u otras IA después? Sigue <a href="#claves">esta guía de claves</a>.</p>
           <p>¿Prefieres hacerlo a mano? Pega esto en Termux:</p>
           <div class="cmd"><code id="cmd">curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash -s -- --botones</code><button type="button" data-copy="#cmd">Copiar</button></div>
           <p class="small">«--botones» activa en Termux el ajuste que permite a ReelForge lanzar sus acciones. Quítalo si no quieres usar los botones.</p>
@@ -132,6 +135,30 @@
             <li>En el teléfono, en la misma red Wi-Fi, ve a <b>Ajustes › Mi PC con FreeLLMAPI</b> y escanéalo.</li>
           </ol><p>La PC debe estar encendida mientras creas reels.</p></details>
       </div>
+      <h4 id="claves">Agregar más claves en Termux, Claude incluido</h4>
+      <p>Mientras más fuerte es la IA, mejores guiones y escenas. Con el servidor de Termux puedes sumar varias y ReelForge usa las mejores.</p>
+      <ol>
+        <li>En la app toca <b>Ajustes › Servidor en este teléfono › Claves</b>. O escribe en Termux:
+          <div class="cmd"><code id="cmd2">reelforge claves</code><button type="button" data-copy="#cmd2">Copiar</button></div></li>
+        <li>Escribe el número o el nombre del proveedor y pulsa Enter.</li>
+        <li>Cuando pregunte <b>¿Abro esa página?</b>, pulsa Enter. Inicia sesión, crea la clave y cópiala.</li>
+        <li>Regresa a Termux, mantén pulsada la pantalla, elige <b>Paste</b> y pulsa Enter. La clave no se ve al pegarla, es normal. Si está mal, te lo dice y puedes pegarla otra vez.</li>
+        <li>El menú vuelve a aparecer para agregar otra. Escribe <b>0</b> al terminar.</li>
+        <li>En la app, toca <b>Ajustes › Máxima potencia</b> para que use los modelos más fuertes.</li>
+      </ol>
+      <table class="keys">
+        <thead><tr><th>Escribe</th><th>Qué obtienes</th><th>Costo</th></tr></thead>
+        <tbody>
+          <tr><td><code>claude</code></td><td>La mejor calidad, directo de Anthropic</td><td>Por uso</td></tr>
+          <tr><td><code>2</code> o <code>4</code></td><td>Claude, GPT y Gemini con una sola clave (OpenRouter o Vercel)</td><td>Con saldo</td></tr>
+          <tr><td><code>gemini</code></td><td>La mejor para empezar</td><td>Plan gratis</td></tr>
+          <tr><td><code>groq</code>, <code>nvidia</code></td><td>Respaldo si la anterior llega a su límite</td><td>Plan gratis</td></tr>
+          <tr><td><code>m</code></td><td>27 proveedores más</td><td>Varía</td></tr>
+          <tr><td><code>o</code></td><td>Cualquier otra API compatible con OpenAI: pegas su dirección y tu clave</td><td>Varía</td></tr>
+          <tr><td><code>p</code></td><td>Tu propia IA, como Ollama o LM Studio</td><td>Sin costo</td></tr>
+        </tbody>
+      </table>
+      <p class="tip"><b>Cuida tu gasto.</b> Con Claude, Termux recomienda el modelo Sonnet más nuevo, que cuesta menos que Opus. Pon un límite en tu cuenta. Y desconfía de las páginas que regalan «Claude gratis sin límite»: pueden leer todo lo que envías.</p>
       <p>Para comprobarlo, toca <b>Probar conexión</b> en Ajustes. El botón de arriba a la derecha se pone verde cuando todo está bien.</p>
     </div>
     <div class="shots"><a href="img/03.webp"><img loading="lazy" src="img/03.webp" alt="Ajustes con la lista de formas de conectar la IA" width="390" height="800"><span>Elige una opción</span></a></div>
@@ -144,29 +171,37 @@
         <li>Toca <b>Crear</b> y escribe de qué trata tu reel. Una pregunta concreta funciona mejor que un tema general.</li>
         <li>Si tienes un artículo o notas, abre <b>Fuente o notas</b> y pégalos. La IA se apega a eso.</li>
         <li>Elige la <b>duración</b>, de 15 a 90 segundos o la que escribas en <b>Otra</b>, y el <b>ritmo</b>. La app te dice cuántas palabras y escenas salen.</li>
-        <li>Elige un <b>estilo visual</b> y los <b>tipos de animación</b>: personajes que interactúan, transformaciones, movimiento, datos o listas. Puedes marcar varios.</li>
-        <li>Si quieres más control, abre <b>Tomas, lugares y cortes</b>. Lo que no toques lo decide la IA.</li>
+        <li>En <b>Cómo se anima</b> deja <b>Ilustrado</b>, que da la mejor calidad. <b>Cine 3D</b> tiene cámara y 21 estilos.</li>
+        <li>Elige los <b>colores</b> y los <b>tipos de animación</b>, o deja que decida la IA.</li>
         <li>Toca <b>Escribir guion</b>. Con <b>Todo automático</b> hace también las escenas y los textos de una vez.</li>
         <li>Lee el resultado y corrige lo que quieras. Cada renglón será una escena.</li>
         <li>Toca <b>Variaciones A/B del gancho</b> y elige la primera frase que más te detendría a ti.</li>
       </ol>
+      <h4>¿Quieres más diálogo o contenido?</h4>
+      <ol>
+        <li>En la pestaña <b>Guion</b>, baja hasta <b>Más diálogo o contenido</b>.</li>
+        <li>Elige qué agregar (diálogo, más contexto, un ejemplo o detallar los datos) y cuántas frases.</li>
+        <li>Elige <b>Mostrar el texto</b> o <b>Sólo narrarlo</b> y toca <b>Generar más contenido</b>.</li>
+        <li>En <b>Qué se lee en pantalla</b>, toca cualquier frase para mostrarla u ocultarla. Las ocultas se narran y conservan su animación.</li>
+      </ol>
       <p>¿Cambiaste de idea? En la pestaña <b>Guion</b>, abre <b>Opciones del video</b>, ajusta y vuelve a generar. La duración final es aproximada: si grabas tu voz, manda tu ritmo.</p>
       <p class="tip"><b>Revisa las cifras.</b> Una IA puede equivocarse. Si pegaste la fuente, compárala antes de publicar.</p>
     </div>
-    <div class="shots three"><a href="img/08.webp"><img loading="lazy" src="img/08.webp" alt="Pantalla Nuevo reel con el tema, la duración y el ritmo" width="390" height="800"><span>Tema y duración</span></a><a href="img/08b.webp"><img loading="lazy" src="img/08b.webp" alt="Estilos visuales y tipos de animación en la pantalla Crear" width="390" height="800"><span>Estilo y animaciones</span></a><a href="img/09.webp"><img loading="lazy" src="img/09.webp" alt="Guion generado con título, gancho y frases" width="390" height="800"><span>El guion, editable</span></a></div>
+    <div class="shots three"><a href="img/08.webp"><img loading="lazy" src="img/08.webp" alt="Pantalla Nuevo reel con el tema, la duración y el ritmo" width="390" height="800"><span>Tema y duración</span></a><a href="img/08b.webp"><img loading="lazy" src="img/08b.webp" alt="Formas de animar, colores y tipos de animación en la pantalla Crear" width="390" height="800"><span>Animación y colores</span></a><a href="img/09.webp"><img loading="lazy" src="img/09.webp" alt="Guion generado con título, gancho y frases" width="390" height="800"><span>El guion, editable</span></a><a href="img/09b.webp"><img loading="lazy" src="img/09b.webp" alt="Tarjeta Más diálogo o contenido con las opciones Mostrar el texto y Sólo narrarlo" width="390" height="800"><span>Más diálogo</span></a><a href="img/09c.webp"><img loading="lazy" src="img/09c.webp" alt="Lista de frases: unas en pantalla y otras sólo en la voz" width="390" height="800"><span>Visible o sólo voz</span></a></div>
   </article>
 
   <article id="p5" class="step">
     <div class="st">
-      <h3><b>5</b>Mira las escenas y ajusta el estilo</h3>
+      <h3><b>5</b>Mira las escenas y elige la música</h3>
       <ol>
         <li>Toca <b>Siguiente: escenas</b> y después <b>Planear escenas</b>.</li>
         <li>Pulsa el botón de reproducir para ver cómo se mueve.</li>
-        <li>¿No te convence la cámara? Toca <b>Otra dirección</b>. Más abajo puedes cambiar el lugar, el icono o poner una foto tuya en cada escena.</li>
-        <li>En la pestaña <b>Video</b>, desliza los 21 estilos. Cada miniatura muestra tu propio reel. También eliges el color y el volumen de la música.</li>
+        <li>¿No te convence una escena? Toca <b>Otra idea</b>, o cambia tú el dibujo, el titular y el tipo de movimiento. También puedes poner una foto tuya de fondo.</li>
+        <li>En la pestaña <b>Video</b> está la <b>Música de fondo</b>. La IA ya compuso una según el tono del guion. Cambia el <b>mood</b>, toca <b>Componer con IA</b> para otra versión o baja el volumen.</li>
+        <li>Más abajo cambias los colores de todo el video.</li>
       </ol>
     </div>
-    <div class="shots"><a href="img/10.webp"><img loading="lazy" src="img/10.webp" alt="Pestaña Escenas con la vista previa del reel" width="390" height="800"><span>Vista previa</span></a><a href="img/13.webp"><img loading="lazy" src="img/13.webp" alt="Estilos de animación y colores" width="390" height="800"><span>Estilos y color</span></a></div>
+    <div class="shots three"><a href="img/10.webp"><img loading="lazy" src="img/10.webp" alt="Pestaña Escenas con la vista previa del reel" width="390" height="800"><span>Vista previa</span></a><a href="img/10b.webp"><img loading="lazy" src="img/10b.webp" alt="Una escena con su titular, su dibujo y el botón Otra idea" width="390" height="800"><span>Cambia una escena</span></a><a href="img/13.webp"><img loading="lazy" src="img/13.webp" alt="Tarjeta Música de fondo con ocho moods" width="390" height="800"><span>Música por mood</span></a></div>
   </article>
 
   <article id="p6" class="step">
@@ -207,14 +242,14 @@
     <div><h3>El reel de la portada, completo</h3>
       <p><b>Tema que se escribió:</b> ¿Por qué el corazón de la ballena azul late tan lento cuando bucea?</p>
       <p><b>Guion resultante:</b></p>
-      <ol class="script"><li>Este corazón late sólo 2 veces por minuto.</li><li>Es el de la ballena azul cuando bucea para comer.</li><li>En la superficie se acelera hasta 37 latidos por minuto.</li><li>Al bajar ahorra oxígeno, y al subir lo recupera.</li><li>Los científicos lo midieron con un sensor pegado con ventosas.</li><li>Es el animal más grande que ha existido.</li><li>¿Lo sabías? Sígueme para más ciencia viral.</li></ol>
-      <p class="small">Este guion lo preparamos como demostración. Fuente de los datos: Goldbogen y colaboradores, PNAS, 2019. El tuyo dependerá de la IA que conectes.</p></div>
+      <ol class="script"><li>Este corazón late sólo 2 veces por minuto.</li><li>Es el de la ballena azul cuando bucea para comer.</li><li>En la superficie se acelera hasta 37 latidos por minuto.</li><li>Al bajar ahorra oxígeno, y al subir lo recupera.</li><li>Los científicos lo midieron con un sensor pegado con ventosas.</li><li>Primero el sensor, luego la inmersión y al final los latidos.</li><li>Y es el animal más grande que ha existido en la Tierra.</li><li>¿Lo sabías? Sígueme para más ciencia viral.</li></ol>
+      <p class="small">Este guion, sus escenas y dos dibujos los preparamos como demostración. Fuente de los datos: Goldbogen y colaboradores, PNAS, 2019. El tuyo dependerá de la IA que conectes.</p></div>
     <a href="img/12.webp"><img loading="lazy" src="img/12.webp" alt="El reel de ejemplo en la pestaña Video" width="390" height="800"></a>
   </div>
   <ul class="ideas">
-    <li><h3>Ciencia con fuente</h3><p id="e1">Explica este estudio para alguien de 15 años, en 6 frases, y di una limitación.</p><small>Pega el resumen del estudio en «Fuente o notas». Prueba 45 s, ritmo tranquilo y estilo Microscopio.</small><button type="button" data-copy="#e1">Copiar</button></li>
-    <li><h3>Negocio local</h3><p id="e2">3 errores que arruinan un café hecho en casa y cómo evitarlos</p><small>Agrega tu dirección y horario en las notas. Prueba 30 s, estilo Papel recortado y Listas y pasos.</small><button type="button" data-copy="#e2">Copiar</button></li>
-    <li><h3>Salud cotidiana</h3><p id="e3">¿Qué le pasa a tu cerebro si duermes sólo 5 horas?</p><small>Pega una fuente médica confiable y revisa las cifras. Prueba 30 s, estilo Letrero neón y Transformaciones.</small><button type="button" data-copy="#e3">Copiar</button></li>
+    <li><h3>Ciencia con fuente</h3><p id="e1">Explica este estudio para alguien de 15 años, en 6 frases, y di una limitación.</p><small>Pega el resumen del estudio en «Fuente o notas». Prueba 45 s y ritmo tranquilo.</small><button type="button" data-copy="#e1">Copiar</button></li>
+    <li><h3>Negocio local</h3><p id="e2">3 errores que arruinan un café hecho en casa y cómo evitarlos</p><small>Agrega tu dirección y horario en las notas. Prueba 30 s y Listas y pasos.</small><button type="button" data-copy="#e2">Copiar</button></li>
+    <li><h3>Salud cotidiana</h3><p id="e3">¿Qué le pasa a tu cerebro si duermes sólo 5 horas?</p><small>Pega una fuente médica confiable y revisa las cifras. Prueba 30 s y Transformaciones.</small><button type="button" data-copy="#e3">Copiar</button></li>
     <li><h3>Comparación</h3><p id="e4">Ducha contra tina: ¿cuál gasta más agua en casa?</p><small>Las comparaciones salen con barras animadas. Prueba 15 s, ritmo rápido y Datos y comparaciones.</small><button type="button" data-copy="#e4">Copiar</button></li>
   </ul>
 </section>
@@ -224,7 +259,9 @@
   <details><summary>Android dice «No se instaló la aplicación»</summary><p>Casi siempre falta espacio o la descarga quedó incompleta. Libera unos 200 MB, borra el archivo y descárgalo otra vez desde esta página.</p></details>
   <details><summary>Play Protect muestra una advertencia</summary><p>Aparece porque la app no viene de Google Play. Si la descargaste de esta página, toca <b>Más detalles › Instalar de todos modos</b>. El código es público y puedes revisarlo en <a href="https://github.com/humanx123/reelforge-mobile">GitHub</a>.</p></details>
   <details><summary>El botón de arriba dice «Conecta el motor»</summary><p>Todavía no hay una IA conectada. Vuelve al <a href="#p3">paso 3</a>.</p></details>
-  <details><summary>La IA no responde o tarda mucho</summary><p>Las claves gratuitas tienen límites por minuto y por día. Espera un minuto, agrega una segunda clave o baja la potencia a <b>Rápida</b> en Ajustes.</p></details>
+  <details><summary>La IA no responde o tarda mucho</summary><p>Las claves gratuitas tienen límites por minuto y por día. Espera un minuto, <a href="#claves">agrega una segunda clave</a> o baja la potencia a <b>Rápida</b> en Ajustes.</p></details>
+  <details><summary>Mis videos no quedan tan bien como los de ejemplo</summary><p>Depende de la IA que conectes. Los modelos gratis pequeños dan ideas más simples. <a href="#claves">Agrega Claude o Gemini</a>, sube la potencia a <b>Alta</b> o <b>Máxima</b>, y pide <b>Otra idea</b> en las escenas flojas.</p></details>
+  <details><summary>Termux dice que rechazó mi clave</summary><p>Cópiala otra vez completa, sin espacios. Si es de Claude, OpenAI u OpenRouter, revisa que la cuenta tenga saldo. Si la perdiste, crea una nueva: la mayoría sólo se muestra una vez.</p></details>
   <details><summary>El servidor de Termux deja de responder</summary><p>Tu teléfono lo cerró para ahorrar batería. En <b>Ajustes de Android › Apps › Termux › Batería</b> elige <b>Sin restricciones</b>, y en ReelForge toca <b>Ajustes › Servidor en este teléfono › Abrir FreeLLMAPI</b>.</p></details>
   <details><summary>La exportación se detiene</summary><p>Deja la app abierta y la pantalla encendida hasta que termine. Si vuelve a pasar, actualiza <b>Android System WebView</b> en Google Play.</p></details>
   <details><summary>¿Funciona en iPhone?</summary><p>La app es para Android. En iPhone puedes abrir la <a href="../">versión web</a>, pero no la hemos probado ahí y exportar el video puede fallar. En computadora funciona con Chrome o Edge.</p></details>

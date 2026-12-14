@@ -1,7 +1,8 @@
 // Frame-by-frame export to MP4 with WebCodecs (H.264 + AAC when the phone supports it). Rendering is not
-// real time, so even a slow phone gives a smooth 30 fps video. Audio = recorded voice + an original ambient bed.
+// real time, so even a slow phone gives a smooth 30 fps video. Audio = recorded voice + original music.
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import { drawFrame, W, H } from './renderer.js';
+import { renderBed, bedGain } from './music.js';
 
 const FPS = 30;
 
@@ -9,56 +10,18 @@ export function canExport() {
   return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
 }
 
-// An original ambient bed: a slow chord pad with a soft pulse, made with Web Audio (no samples, no licenses).
-const CHORDS = [[220, 277.18, 329.63], [196, 246.94, 293.66], [174.61, 220, 261.63], [196, 246.94, 329.63]];
-export async function renderAudio(duration, voiceBuffer, { music = 0.16 } = {}) {
+// The voice over the reel's own music (see music.js), both original: no samples and no licences.
+export async function renderAudio(duration, voiceBuffer, { music = 0.16, score } = {}) {
   const rate = 48000;
   const ctx = new OfflineAudioContext(2, Math.ceil(duration * rate), rate);
   const master = ctx.createGain();
-  master.gain.value = 1;
   master.connect(ctx.destination);
-  if (music > 0) {
-    const bed = ctx.createGain();
-    bed.gain.setValueAtTime(0, 0);
-    bed.gain.linearRampToValueAtTime(music, 1.5);
-    bed.gain.setValueAtTime(music, Math.max(1.6, duration - 1.5));
-    bed.gain.linearRampToValueAtTime(0, duration);
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 1400;
-    lp.connect(bed);
-    bed.connect(master);
-    const bar = 4;
-    for (let t = 0, i = 0; t < duration; t += bar, i++) {
-      for (const f of CHORDS[i % CHORDS.length]) {
-        for (const det of [-4, 4]) {
-          const o = ctx.createOscillator();
-          o.type = 'sawtooth';
-          o.frequency.value = f;
-          o.detune.value = det;
-          const g = ctx.createGain();
-          g.gain.setValueAtTime(0, t);
-          g.gain.linearRampToValueAtTime(0.05, t + 0.8);
-          g.gain.linearRampToValueAtTime(0.0, t + bar + 0.6);
-          o.connect(g).connect(lp);
-          o.start(t);
-          o.stop(Math.min(duration, t + bar + 0.7));
-        }
-      }
-      for (let b = 0; b < bar * 2; b++) {
-        const bt = t + b * 0.5;
-        if (bt >= duration) break;
-        const k = ctx.createOscillator();
-        k.frequency.setValueAtTime(110, bt);
-        k.frequency.exponentialRampToValueAtTime(40, bt + 0.18);
-        const kg = ctx.createGain();
-        kg.gain.setValueAtTime(b % 2 ? 0.08 : 0.16, bt);
-        kg.gain.exponentialRampToValueAtTime(0.001, bt + 0.25);
-        k.connect(kg).connect(bed);
-        k.start(bt);
-        k.stop(bt + 0.3);
-      }
-    }
+  if (music > 0 && score) {
+    const bed = ctx.createBufferSource(), g = ctx.createGain();
+    bed.buffer = await renderBed(duration, score);
+    g.gain.value = bedGain(music, !!voiceBuffer);
+    bed.connect(g).connect(master);
+    bed.start(0);
   }
   if (voiceBuffer) {
     const src = ctx.createBufferSource();
@@ -143,7 +106,7 @@ export async function exportMp4(proj, opts, { voiceBuffer, onProgress = () => {}
 
   if (ac) {
     onProgress(0.92);
-    const buf = await renderAudio(duration, voiceBuffer, { music: opts.music ?? 0.16 });
+    const buf = await renderAudio(duration, voiceBuffer, { music: opts.music ?? 0.16, score: opts.score });
     const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: (e) => { fail = e; } });
     aenc.configure({ codec: ac.codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 });
     const chunk = 4800;

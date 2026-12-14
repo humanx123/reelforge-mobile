@@ -2,7 +2,8 @@
 // storyboard (free models do this well); the app's renderer draws it with a fixed, polished kit.
 import { ICON_NAMES } from './icons.js';
 import { skillBlock, isOn } from './skills.js';
-import { askJson, POWERS } from './llm.js';
+import { askJson, POWERS, strongest } from './llm.js';
+import { planArt, reimagine, drawOne } from './artist.js';
 import { LEAD, validMarks } from './sync.js';
 import { PLACES, ACTIONS, SHOTS, CUTS, PAIRS, varied } from './director.js';
 import { LOOKS } from './looks.js';
@@ -37,12 +38,60 @@ export function phraseTimes(p, voiceDuration = 0, { pace = 2.7 } = {}) {
 export const videoLength = (times) => (times.length ? times[times.length - 1].end + 1.6 : 6);
 
 // ── prompts ──
+// What separates a script people finish from one they skip, with one real example.
+const QUALITY = `
+Así suena un guion bueno (es sólo un ejemplo de calidad, no copies el tema):
+Gancho: "Nacieron sordos. Una inyección les permitió oír."
+Cuerpo: "Un gen dañado cortaba la señal entre el oído y el cerebro." / "Un virus modificado llevó la copia correcta hasta dentro del oído." / "De seis niños tratados, cinco recuperaron audición." / "Solo sirve para esta sordera genética, y el ensayo es pequeño."
+- El gancho es un hecho concreto y sorprendente. Nada de "¿Sabías que…?", "Hoy te cuento" ni "Increíble".
+- Cada frase cuenta UNA cosa que se puede dibujar: alguien o algo hace algo. Sujetos concretos y verbos de acción.
+- Cada frase abre la pregunta que responde la siguiente. Palabras de la vida diaria; si usas un término técnico, explícalo ahí mismo.
+- La última frase del cuerpo dice el límite o lo que falta saber. No exageres ni inventes cifras, nombres o estudios.
+`;
+
+// Weak spots the app can see by itself, so a correction is asked only when it is needed.
+const CLICHE = /^¿?\s*(sabias que|hoy te|te has preguntado|en este video|prepárate|preparate|increible|imagina que)/;
+const HYPE = /\b(revolucionari[oa]|alucinante|te volara la cabeza|no lo vas a creer|cambiara todo|milagros[oa])\b/;
+const plainText = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+export function scriptIssues(p) {
+  const bad = [], list = splitScript(p.script);
+  if (CLICHE.test(plainText(p.hook))) bad.push('El gancho empieza con una fórmula gastada: di el hecho más sorprendente directamente.');
+  if (wordsOf(p.hook) > 16) bad.push(`El gancho tiene ${wordsOf(p.hook)} palabras: usa 12 o menos.`);
+  const long = list.filter((x) => wordsOf(x) > 24);
+  if (long.length) bad.push(`${long.length === 1 ? 'Una frase pasa' : `${long.length} frases pasan`} de 24 palabras: divídelas.`);
+  if (HYPE.test(plainText([p.hook, p.script].join(' ')))) bad.push('Hay exageraciones: cámbialas por el dato concreto.');
+  const first = list.map((x) => plainText(x).split(/\s+/)[0]), rep = first.find((x, i) => x && x === first[i - 1] && x === first[i - 2]);
+  if (rep) bad.push(`Tres frases seguidas empiezan con «${rep}»: varía el arranque.`);
+  return bad;
+}
+export const polishPrompt = (p, s, bad, options, source) => `Corrige este guion de video corto. Problemas encontrados:
+${bad.map((x) => `- ${x}`).join('\n')}
+
+${source ? `Fuente o notas del usuario (respétalas):\n${source}\n` : ''}${scriptBlock(options)}${QUALITY}
+Guion actual: ${JSON.stringify({ title: p.title, hook: p.hook, script: p.script, cta: p.cta })}
+Conserva el tema, los datos y el idioma. Responde SOLO con JSON: {"title": "", "hook": "", "script": "una frase por línea", "cta": ""}`;
+
+// More narration for a script that already exists: the new lines say where they go.
+export const MORE = {
+  contexto: 'contexto y explicación: por qué pasa, cómo funciona, qué significa para quien lo ve',
+  dialogo: 'diálogo: preguntas que haría quien mira y respuestas cortas, escritas como raya de diálogo («—¿Y duele? —No.»), una intervención por línea',
+  ejemplo: 'un ejemplo o comparación de la vida diaria que aclare la idea',
+  datos: 'detalles de los datos que ya están en la fuente o en el guion; si no hay más datos, explica los que hay',
+};
+export const morePrompt = (p, s, kind, n) => `Amplía la narración de este video corto con ${n} ${n === 1 ? 'frase nueva' : 'frases nuevas'} de ${MORE[kind] || MORE.contexto}.
+Idioma: ${s.lang === 'en' ? 'inglés' : 'español'}. Título: ${p.title}
+${p.source ? `Fuente o notas del usuario (respétalas):\n${p.source}\n` : ''}Guion numerado:
+${splitScript(p.script).map((x, i) => `${i + 1}. ${x}`).join('\n')}
+${skillBlock(s, 'guion')}
+Reglas: cada frase de 6 a 18 palabras, tono de plática, sin repetir lo ya dicho. No inventes cifras, nombres ni estudios. Deben leerse con naturalidad entre las frases que las rodean.
+Responde SOLO con JSON: {"lines": [{"after": número de la frase tras la que va (0 = al inicio), "text": "…"}]}`;
+
 export function scriptPrompt(topic, s, { source = '', options } = {}) {
   const b = budget(options);
   return `Eres guionista de un canal de ${s.niche || 'divulgación'} en YouTube Shorts, Instagram Reels y TikTok. Escribe en ${s.lang === 'en' ? 'inglés' : 'español'} el guion de un video vertical.
 
 Tema: ${topic}
-${source ? `Fuente o notas del usuario (respétalas):\n${source}\n` : ''}${skillBlock(s, 'guion')}${skillBlock(s, 'hook')}${scriptBlock(options)}
+${source ? `Fuente o notas del usuario (respétalas):\n${source}\n` : ''}${skillBlock(s, 'guion')}${skillBlock(s, 'hook')}${scriptBlock(options)}${QUALITY}
 Responde SOLO con JSON:
 {"title": "título interno, máx. 60 caracteres",
  "hook": "primera frase, el gancho",
@@ -127,6 +176,17 @@ Responde SOLO con JSON:
  "facebook": {"title": "", "caption": "", "hashtags": []}${isOn(s, 'cta-comunidad') ? ',\n "pinned": "comentario fijado"' : ''}}`;
 }
 
+// Phrases that are heard but not written on screen. Kept by their words, so moving a line keeps its choice.
+export const isHidden = (p, text) => !!p.hidden?.length && p.hidden.includes(norm(text));
+export function setHidden(p, text, on) {
+  const k = norm(text), list = new Set(p.hidden || []);
+  if (on) list.add(k); else list.delete(k);
+  const alive = new Set(phrases(p).map(norm));
+  p.hidden = [...list].filter((x) => alive.has(x));
+  if (!p.hidden.length) delete p.hidden;
+  p.board?.forEach((sc) => { if (isHidden(p, sc.text)) sc.mute = true; else delete sc.mute; });
+}
+
 // ── storyboard cleanup ──
 const pickIcon = (name, text) => {
   const n = String(name || '').trim();
@@ -169,6 +229,8 @@ export function normalizeBoard(raw, p) {
       ...(Array.isArray(s.shots) && s.shots.some((x) => SHOTS[x]) && { shots: [...new Set(s.shots.filter((x) => SHOTS[x]))].slice(0, 3) }),
       ...(CUTS[s.cut] && { cut: s.cut }),
       ...(typeof s.img === 'string' && s.img && { img: s.img }),
+      ...(s.art && typeof s.art === 'object' && { art: s.art }),
+      ...(isHidden(p, text) && { mute: true }),
     };
   });
 }
@@ -183,12 +245,35 @@ const readScript = (raw, was) => ({
 export async function writeScript(cfg, topic, opts = {}) {
   opts.log?.('Escribiendo el guion…');
   const options = cleanOptions(opts.options);
+  cfg = await strongest(cfg);
   const raw = await askJson(cfg, scriptPrompt(topic, cfg, { ...opts, options }), opts);
   const first = readScript(raw, { title: topic });
   if (!first.hook || !first.script) throw new Error('El modelo no escribió un guion completo. Intenta otra vez.');
-  const p = await fitLength(cfg, first, options, opts);
+  const p = await fitLength(cfg, await polish(cfg, first, options, opts), options, opts);
   const look = options.look === 'auto' ? raw.look : options.look;
   return { ...p, ...(typeof look === 'string' && Object.hasOwn(LOOKS, look) && { look }), opts: options };
+}
+
+async function polish(cfg, p, options, opts) {
+  const bad = cfg.power === 'rapida' ? [] : scriptIssues(p);
+  if (!bad.length) return p;
+  opts.log?.('Puliendo el guion…');
+  try {
+    const next = readScript(await askJson(cfg, polishPrompt(p, cfg, bad, options, opts.source), opts), p);
+    return next.script && scriptIssues(next).length < bad.length ? next : p;
+  } catch (e) { if (opts.signal?.aborted) throw e; return p; }
+}
+
+/** New lines placed inside the script. Returns { script, added } without touching the project. */
+export async function moreLines(cfg, p, { kind = 'contexto', n = 2, ...opts } = {}) {
+  const raw = await askJson(await strongest(cfg), morePrompt(p, cfg, kind, n), opts), was = splitScript(p.script), have = new Set(phrases(p).map(norm)), added = [];
+  const extra = was.map(() => []); extra.push([]);
+  for (const x of Array.isArray(raw.lines) ? raw.lines : []) {
+    const at = Math.max(0, Math.min(was.length, Math.round(Number(x?.after ?? was.length)) || 0));
+    for (const line of splitScript(x?.text ?? x)) { const k = norm(line); if (!k || have.has(k) || added.length >= n * 3) continue; have.add(k); added.push(line); extra[at].push(line); }
+  }
+  if (!added.length) throw new Error('La IA no escribió frases nuevas. Intenta otra vez.');
+  return { script: [...extra[0], ...was.flatMap((x, i) => [x, ...extra[i + 1]])].join('\n'), added };
 }
 
 // Up to two corrections until the script lasts what was asked. The closest version wins, and a failed correction never
@@ -214,7 +299,15 @@ export async function hookVariants(cfg, p, opts = {}) {
     .filter((h) => h.text && h.text.length < 140).slice(0, n);
 }
 
+/** Plans the scenes and leaves in `p` what belongs to the whole reel (its own drawings and its palette). */
 export async function planScenes(cfg, p, { log = () => {}, signal } = {}) {
+  cfg = await strongest(cfg);
+  if (p.motion === 'ilustrado') {
+    const r = await planArt(cfg, p, phrases(p), (scenes) => normalizeBoard({ scenes: scenes.map(({ art, ...x }) => x) }, p), { log, signal });
+    if (Object.keys(r.draws).length) p.draws = r.draws; else delete p.draws;
+    if (r.pal) p.pal = r.pal;
+    return r.board;
+  }
   log('Planeando escenas…');
   let board = normalizeBoard(await askJson(cfg, storyboardPrompt(p, cfg), { log, signal }), p);
   const reviews = POWERS[cfg.power]?.reviews ?? 1;
@@ -224,6 +317,27 @@ export async function planScenes(cfg, p, { log = () => {}, signal } = {}) {
   }
   return varied(fit(board, p.opts));
 }
+
+/** After the script is edited, the scenes follow their own phrases: what still lines up keeps its scene. */
+export function alignBoard(p) {
+  if (!p.board) return [];
+  const list = phrases(p), fresh = [];
+  if (p.board.length === list.length) p.board = p.board.map((s, i) => ({ ...s, text: list[i] }));
+  else {
+    const free = new Map(p.board.map((s) => [norm(s.text), s]));
+    p.board = normalizeBoard({ scenes: list.map((x, i) => { const s = free.get(norm(x)); free.delete(norm(x)); if (!s && i < list.length - 1) fresh.push(i); return s || {}; }) }, p);
+  }
+  p.board.forEach((sc) => { if (isHidden(p, sc.text)) sc.mute = true; else delete sc.mute; });
+  return fresh;
+}
+/** Asks the AI for the drawing of some scenes only. */
+export async function newIdeas(cfg, p, idx, opts = {}) {
+  const r = await reimagine(await strongest(cfg), p, phrases(p), idx, opts);
+  for (const [i, art] of Object.entries(r.arts)) p.board[i].art = art;
+  if (Object.keys(r.draws).length) p.draws = r.draws;
+  return Object.keys(r.arts).length;
+}
+export const newDrawing = async (cfg, what, opts) => drawOne(await strongest(cfg), what, opts);
 
 export async function publishTexts(cfg, p, opts = {}) {
   return askJson(cfg, publishPrompt(p, cfg), opts);

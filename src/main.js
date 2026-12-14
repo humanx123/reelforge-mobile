@@ -21,6 +21,13 @@ import * as EL from './eleven.js';
 import * as SY from './sync.js';
 import * as OP from './options.js';
 import { recordOverVideo } from './recorder.js';
+import { PALETTES, PROP_NAMES, PROPS } from './props.js';
+import { TEMPLATES, FX, autoArt, fillArt, paletteOf } from './illus.js';
+import { paintSvg } from './svg.js';
+import * as MU from './music.js';
+
+// The illustrated reels are lettered with a font that travels with the app; a canvas only uses it once it is loaded.
+const fonts = Promise.all([800, 900].map((w) => document.fonts.load(`${w} 60px Nunito`, 'Aáñ1'))).catch(() => {});
 
 // ── tiny DOM helper ──
 function h(tag, attrs = {}, ...kids) {
@@ -187,7 +194,8 @@ async function authView() {
 
 // ── options of the reel: duration, style, animations and shots ──
 // What was chosen last is remembered for the next reel.
-const lastOptions = () => OP.cleanOptions({ look: S.data.settings.look, ...S.data.settings.create });
+// Choices saved before 1.8 have no palette: those people start with the illustrated animation, as new ones do.
+const lastOptions = () => { const c = S.data.settings.create; return OP.cleanOptions({ look: S.data.settings.look, ...c, ...(!c?.pal && { motion: 'ilustrado' }) }); };
 const DEMO = { id: 'muestra', title: 'Muestra', hook: 'Tu cerebro se limpia cuando duermes', script: '', cta: '', voiceDur: 0,
   board: [{ kind: 'hook', text: 'Tu cerebro se limpia cuando duermes', keyword: 'cerebro', headline: 'Tu cerebro', icon: 'brain', mood: 'asombro', items: [], place: 'estudio', action: 'late', shots: ['dolly'] }] };
 let demoLooks = { theme: '', by: {} };
@@ -222,6 +230,7 @@ function demoStrip(theme, onPick) {
 function optionsPanel(start, change) {
   let o = OP.cleanOptions(start), custom = !OP.SECONDS.includes(o.seconds), strip = null, stripTheme = '', open = false;
   const root = h('div', { class: 'opts' });
+  const drawn = () => o.motion === 'ilustrado';
   const theme = () => o.theme || cfg().theme;
   const set = (x) => { o = OP.cleanOptions({ ...o, ...x }); change(o); paint(); };
   const chip = (label, on, click, extra = {}) => h('button', { class: `chip ${on ? 'on' : ''} ${extra.class || ''}`, type: 'button', 'aria-pressed': on ? 'true' : 'false', style: extra.style, onclick: click }, label);
@@ -229,9 +238,9 @@ function optionsPanel(start, change) {
     Object.entries(table).map(([k, v]) => chip(v.name ? `${v.icon} ${v.name}` : v, o[key].includes(k), () => set({ [key]: o[key].includes(k) ? o[key].filter((x) => x !== k) : [...o[key], k] }))));
   function paint() {
     const b = OP.budget(o);
-    if (!strip || stripTheme !== theme()) { stripTheme = theme(); const at = strip?.scrollLeft || 0; strip = demoStrip(stripTheme, (look) => set({ look })); requestAnimationFrame(() => { strip.scrollLeft = at; }); }
-    const at = strip.scrollLeft;
-    strip.querySelectorAll('.look').forEach((x) => { const on = x.dataset.look === o.look; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    if (!drawn() && (!strip || stripTheme !== theme())) { stripTheme = theme(); const at = strip?.scrollLeft || 0; strip = demoStrip(stripTheme, (look) => set({ look })); requestAnimationFrame(() => { strip.scrollLeft = at; }); }
+    const at = strip?.scrollLeft || 0;
+    strip?.querySelectorAll('.look').forEach((x) => { const on = x.dataset.look === o.look; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     const secs = custom ? h('input', { class: 'secs', type: 'number', inputmode: 'numeric', min: OP.MIN_SECONDS, max: OP.MAX_SECONDS, value: o.seconds, 'aria-label': 'Duración en segundos', onchange: (e) => set({ seconds: e.target.value }) }) : null;
     const kids = [
       h('label', {}, 'Duración'),
@@ -241,17 +250,20 @@ function optionsPanel(start, change) {
       h('label', {}, 'Ritmo'),
       h('div', { class: 'chips' }, Object.entries(OP.PACES).map(([k, v]) => chip(v.name, o.pace === k, () => set({ pace: k })))),
       h('p', { class: 'fine' }, `${OP.PACES[o.pace].hint}: unas ${b.words} palabras en ${b.body + 2} escenas.`),
-      h('label', {}, `Estilo visual · ${o.look === 'auto' ? 'la IA elige el que va mejor con tu tema' : LOOKS[o.look].name}`), strip,
-      o.look === 'auto' || LOOKS[o.look].p ? null : [h('label', {}, 'Color'), h('div', { class: 'chips' }, Object.entries(THEMES).map(([id, th]) => chip(th.name, theme() === id, () => set({ theme: id }), { class: 'theme', style: `--c:${th.accent}` })))],
+      h('label', {}, 'Cómo se anima'),
+      h('div', { class: 'chips' }, Object.entries(OP.MOTIONS).map(([k, v]) => chip(v, o.motion === k, () => set({ motion: k })))),
+      h('p', { class: 'fine' }, { ilustrado: 'Dibujos grandes que actúan cada frase, con titular y metáforas propias de tu tema. La mejor calidad.', cine: 'Personajes en escenarios 3D, con cámara en movimiento.', simple: 'Iconos planos, sin cámara. Lo más ligero para el teléfono.' }[o.motion]),
+      drawn() ? [h('label', {}, 'Colores'), h('div', { class: 'chips' }, chip('✨ La IA elige', o.pal === 'auto', () => set({ pal: 'auto' })), Object.entries(PALETTES).map(([id, x]) => chip(x.name, o.pal === id, () => set({ pal: id }), { class: 'theme', style: `--c:${x.stops[0]}` })))]
+        : [h('label', {}, `Estilo visual · ${o.look === 'auto' ? 'la IA elige el que va mejor con tu tema' : LOOKS[o.look].name}`), strip,
+          o.look === 'auto' || LOOKS[o.look].p ? null : [h('label', {}, 'Color'), h('div', { class: 'chips' }, Object.entries(THEMES).map(([id, th]) => chip(th.name, theme() === id, () => set({ theme: id }), { class: 'theme', style: `--c:${th.accent}` })))]],
       h('label', {}, 'Tipos de animación · elige una o varias'), many('anims', OP.ANIMS),
-      h('details', { open, ontoggle: (e) => { open = e.target.open; } }, h('summary', {}, `Tomas, lugares y cortes · ${o.motion === 'simple' ? 'sin cámara' : [o.shots, o.places, o.cuts].some((x) => x.length) ? 'a tu gusto' : 'la IA decide'}`),
-        h('div', { class: 'chips' }, chip('🎥 Cine: cámara en movimiento', o.motion === 'cine', () => set({ motion: 'cine' })), chip('Simple: dibujos planos', o.motion === 'simple', () => set({ motion: 'simple' }))),
-        o.motion === 'simple' ? null : [h('label', {}, 'Tomas de cámara'), many('shots', SHOTS), h('label', {}, 'Lugares'), many('places', PLACES), h('label', {}, 'Cortes entre escenas'), many('cuts', CUTS)])];
-    root.replaceChildren(...kids.flat().filter(Boolean));
-    strip.scrollLeft = at;
+      o.motion !== 'cine' ? null : h('details', { open, ontoggle: (e) => { open = e.target.open; } }, h('summary', {}, `Tomas, lugares y cortes · ${[o.shots, o.places, o.cuts].some((x) => x.length) ? 'a tu gusto' : 'la IA decide'}`),
+        h('label', {}, 'Tomas de cámara'), many('shots', SHOTS), h('label', {}, 'Lugares'), many('places', PLACES), h('label', {}, 'Cortes entre escenas'), many('cuts', CUTS))];
+    root.replaceChildren(...kids.flat(Infinity).filter(Boolean));
+    if (strip) strip.scrollLeft = at;
   }
   paint();
-  requestAnimationFrame(() => strip.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
+  requestAnimationFrame(() => strip?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
   return root;
 }
 
@@ -261,8 +273,11 @@ function applyOptions(p, o) {
   p.opts = o;
   if (o.look !== 'auto' && o.look !== before?.look) p.look = o.look;
   if (o.theme) p.theme = o.theme;
-  if (o.motion === 'simple') p.motion = 'simple'; else delete p.motion;
+  setKind(p, o.motion);
 }
+// Reels from before 1.8 carry no kind: they are «Cine».
+const setKind = (p, m) => { if (m === 'cine') delete p.motion; else p.motion = m; };
+const kindOf = (p) => p.motion || 'cine';
 const optionsOf = (p) => OP.cleanOptions(p.opts || { ...lastOptions(), look: lookOf(p), theme: themeOf(p), motion: p.motion, seconds: Math.round(SC.scriptSeconds(p)) });
 function projectOptions(p, hint) {
   const title = h('summary', {}), say = () => { title.textContent = `Opciones del video · ${OP.summary(optionsOf(p))}`; };
@@ -293,7 +308,7 @@ function createView() {
   const create = async (c, log) => {
     const text = { topic: topic.value.trim(), source: source.value.trim() };
     const p = await SC.writeScript(c, text.topic, { source: text.source, options, log });
-    return { id: uid(), created: Date.now(), ...text, ...p, ...(options.theme && { theme: options.theme }), ...(options.motion === 'simple' && { motion: 'simple' }), board: null, hooks: [], publish: null, voiceDur: 0 };
+    return { id: uid(), created: Date.now(), ...text, ...p, ...(options.theme && { theme: options.theme }), ...(options.motion !== 'cine' && { motion: options.motion }), board: null, hooks: [], publish: null, voiceDur: 0 };
   };
   const go1 = async () => {
     if (!topic.value.trim()) return toast('Escribe el tema del video.');
@@ -311,6 +326,7 @@ function createView() {
       const proj = await create(c, log);
       log('Guion listo. Planeando escenas…');
       proj.board = await SC.planScenes(c, proj, { log });
+      proj.score = await MU.composeMusic(c, proj, { log });
       if (isOn(c, 'publicar-redes')) { log('Escribiendo los textos para redes…'); proj.publish = await SC.publishTexts(c, proj, { log }).catch(() => null); }
       S.data.projects.unshift(proj);
       await save();
@@ -388,11 +404,7 @@ function productionView(filter = 'todos') {
 // ── project ──
 const TABS = [['guion', 'Guion'], ['escenas', 'Escenas'], ['voz', 'Voz'], ['video', 'Video'], ['publicar', 'Publicar']];
 
-function syncBoard(p) {
-  // After the script is edited the scenes follow the new phrases, keeping what still lines up.
-  if (p.board && p.board.length !== SC.phrases(p).length) p.board = SC.normalizeBoard({ scenes: p.board }, p);
-  else if (p.board) p.board = p.board.map((s, i) => ({ ...s, text: SC.phrases(p)[i] }));
-}
+const syncBoard = (p) => SC.alignBoard(p);
 
 function projectView(p, tab) {
   const body = { guion: scriptTab, escenas: scenesTab, voz: voiceTab, video: videoTab, publicar: publishTab }[tab] || scriptTab;
@@ -413,8 +425,11 @@ function scriptTab(p) {
     Object.assign(p, { title: title.value.trim(), hook: hook.value.trim(), script: script.value.trim(), cta: cta.value.trim() });
     syncBoard(p);
     await save();
+    linesBox(p, lines);
   };
   for (const el of [title, hook, script, cta]) el.onchange = keep;
+  const lines = h('div', { class: 'lines' });
+  linesBox(p, lines);
   const hooksBox = h('div', { class: 'hooks' }, (p.hooks || []).map((x) => hookOption(p, x, hook)));
   const c = cfg();
   const secs = SC.videoLength(SC.phraseTimes(p, p.voiceDur)), want = p.opts ? OP.cleanOptions(p.opts).seconds : 0, off = want && !p.voiceDur && OP.offBy(secs, want);
@@ -438,6 +453,7 @@ function scriptTab(p) {
         if (np.script === p.script) { toast('La IA no logró acercarse más. Edita el guion a mano.', 'err'); return; }
         Object.assign(p, np); syncBoard(p); await save(); route();
       } }, `⏱ Ajustar a ${want} s`) : null),
+    moreCard(p, keep), h('div', { class: 'card' }, h('h3', {}, 'Qué se lee en pantalla'), h('p', { class: 'fine' }, 'Toca una frase para mostrar u ocultar su texto. Lo oculto se sigue narrando y conserva su animación.'), lines),
     h('div', { class: 'row' },
       h('button', { class: 'ghost', onclick: async () => {
         const np = await busy('Reescribiendo el guion…', (log) => SC.writeScript(cfg(), p.topic, { source: p.source, options: optionsOf(p), log }));
@@ -445,6 +461,53 @@ function scriptTab(p) {
         Object.assign(p, np); syncBoard(p); await save(); route();
       } }, '↻ Otro guion'),
       h('button', { class: 'primary', onclick: async () => { await keep(); go(`#/p/${p.id}/escenas`); } }, 'Siguiente: escenas ›')));
+}
+
+// Each phrase with its switch: written on screen, or only heard.
+function linesBox(p, box) {
+  const list = SC.phrases(p), off = list.filter((x) => SC.isHidden(p, x)).length;
+  const all = async (on) => { for (const x of list) SC.setHidden(p, x, on); await save(); linesBox(p, box); };
+  box.replaceChildren(
+    h('div', { class: 'chips' }, h('button', { class: `chip ${off ? '' : 'on'}`, onclick: () => all(false) }, '👁 Mostrar todo'), h('button', { class: `chip ${off && off === list.length ? 'on' : ''}`, onclick: () => all(true) }, '🔇 Ocultar todo')),
+    ...list.map((x) => {
+      const hid = SC.isHidden(p, x);
+      return h('button', { class: `line ${hid ? 'off' : ''}`, 'aria-pressed': hid ? 'false' : 'true', onclick: async () => { SC.setHidden(p, x, !hid); await save(); linesBox(p, box); } },
+        h('i', {}, hid ? '🔇' : '👁'), h('span', {}, x), h('small', {}, hid ? 'sólo voz' : 'en pantalla'));
+    }));
+}
+
+// ➕ More narration for this script, shown on screen or only heard.
+function moreCard(p, keep) {
+  let kind = 'dialogo', n = 2, show = true;
+  const box = h('div', {});
+  const names = { dialogo: '💬 Diálogo', contexto: '📖 Más contexto', ejemplo: '💡 Un ejemplo', datos: '🔎 Detallar los datos' };
+  const chip = (l, on, fn) => h('button', { class: `chip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', onclick: () => { fn(); paint(); } }, l);
+  const run = async () => {
+    await keep();
+    if (p.voiceDur && !confirm('Este reel ya tiene voz. Con más texto habrá que grabarla otra vez. ¿Continuar?')) return;
+    const added = await busy('Escribiendo más contenido…', async (log) => {
+      const c = cfg(), more = await SC.moreLines(c, p, { kind, n, log });
+      p.script = more.script;
+      for (const x of more.added) SC.setHidden(p, x, !show);
+      const fresh = syncBoard(p);
+      if (fresh.length && kindOf(p) === 'ilustrado') { log('Dibujando las escenas nuevas…'); await SC.newIdeas(c, p, fresh, { log }).catch((e) => log(`Dibujo automático: ${e.message}`)); }
+      // The old recording no longer matches the phrases.
+      if (p.voiceDur) { await ST.deleteVoice(S.session, p.id); await ST.deleteVoice(S.session, `${p.id}~orig`).catch(() => {}); p.voiceDur = 0; delete p.voiceEnh; delete p.marks; delete p.voiceSrc; }
+      await save();
+      return more.added;
+    });
+    if (!added) return;
+    toast(`✔ ${added.length} ${added.length === 1 ? 'frase nueva' : 'frases nuevas'}${show ? '' : ', sólo en la voz'}`); route();
+  };
+  function paint() {
+    box.replaceChildren(h('label', {}, 'Qué agregar'), h('div', { class: 'chips' }, Object.entries(names).map(([k, v]) => chip(v, kind === k, () => { kind = k; }))),
+      h('label', {}, 'Cuántas frases'), h('div', { class: 'chips' }, [1, 2, 3, 4, 6].map((x) => chip(String(x), n === x, () => { n = x; }))),
+      h('label', {}, 'En el video'), h('div', { class: 'chips' }, chip('👁 Mostrar el texto', show, () => { show = true; }), chip('🔇 Sólo narrarlo', !show, () => { show = false; })),
+      h('p', { class: 'fine' }, `El video durará unos ${Math.round(n * 4.5)} s más. Puedes editar o borrar cada frase arriba.`),
+      h('button', { class: 'ghost', onclick: run }, '➕ Generar más contenido'));
+  }
+  paint();
+  return h('details', { class: 'card popts', open: true }, h('summary', {}, '➕ Más diálogo o contenido'), box);
 }
 
 function hookOption(p, x, hookEl) {
@@ -457,23 +520,28 @@ function hookOption(p, x, hookEl) {
 
 function scenesTab(p) {
   const plan = async () => {
-    const b = await busy('Planeando las escenas…', (log) => SC.planScenes(cfg(), p, { log }));
+    const b = await busy('Planeando las escenas…', async (log) => {
+      const board = await SC.planScenes(cfg(), p, { log });
+      if (!p.score) p.score = await MU.composeMusic(cfg(), p, { log });
+      return board;
+    });
     if (!b) return;
     p.board = b; await save(); route();
   };
+  const drawn = kindOf(p) === 'ilustrado';
   if (!p.board) {
-    return h('div', { class: 'empty' }, h('p', {}, 'La IA planea una escena por frase y la app la dibuja: escenarios en 3D, personajes que actúan, cámara con tomas y ángulos distintos, contadores, comparaciones y subtítulos karaoke.'),
+    return h('div', { class: 'empty' }, h('p', {}, drawn ? 'La IA imagina una metáfora visual para cada frase, dibuja lo que falte y compone la música. La app lo anima con titulares y subtítulos karaoke.' : 'La IA planea una escena por frase y la app la dibuja: escenarios en 3D, personajes que actúan, cámara con tomas y ángulos distintos, contadores, comparaciones y subtítulos karaoke.'),
       h('button', { class: 'primary big', onclick: plan }, `🎬 Planear escenas · potencia ${LLM.POWERS[cfg().power]?.label}`));
   }
   const kinds = ['hook', 'stat', 'icon', 'compare', 'list', 'process', 'warning', 'cta'];
-  const cine = p.motion !== 'simple', dirs = direct(p.board, p.id, p.take, OP.limitsOf(p.opts));
+  const cine = kindOf(p) === 'cine', dirs = direct(p.board, p.id, p.take, OP.limitsOf(p.opts));
   // Changing one thing by hand fixes the whole direction first, so the other scenes stay as they were.
   const redirect = async (i, change) => {
     p.board.forEach((s, j) => { const { place, action, icon2, shots, cut } = dirs[j]; Object.assign(s, { place, action, shots: [...shots], cut }, icon2 ? { icon2 } : {}); });
     Object.assign(p.board[i], change);
     await save(); route();
   };
-  const setMotion = async (m) => { if (m === 'simple') p.motion = m; else delete p.motion; if (p.opts) p.opts.motion = m; await save(); route(); };
+  const setMotion = async (m) => { setKind(p, m); if (p.opts) p.opts.motion = m; await save(); route(); };
   const pick = (label, opts, value, fn) => h('label', { class: 'dsel' }, h('span', {}, label), h('select', { onchange: (e) => fn(e.target.value) }, Object.entries(opts).map(([k, v]) => h('option', { value: k, selected: k === value }, v))));
   const direction = (s, i) => {
     if (!cine) return null;
@@ -490,14 +558,14 @@ function scenesTab(p) {
   return h('div', {},
     preview(p, { compact: true }),
     h('div', { class: 'row' },
-      h('button', { class: `ghost ${cine ? 'on' : ''}`, onclick: () => setMotion('cine') }, '🎥 Cine'),
-      h('button', { class: `ghost ${cine ? '' : 'on'}`, onclick: () => setMotion('simple') }, 'Simple'),
+      h('div', { class: 'seg wide' }, Object.entries(OP.MOTIONS).map(([k, v]) => h('button', { class: kindOf(p) === k ? 'on' : '', onclick: () => setMotion(k) }, v))),
       cine ? h('button', { class: 'ghost', onclick: async () => {
         // A new staging of the same script: the scenes stay, the shots, actions and cuts change.
         p.take = (p.take || 0) + 1;
         p.board.forEach((s) => { delete s.place; delete s.action; delete s.shots; delete s.cut; });
         await save(); route();
       } }, '🎲 Otra dirección') : null),
+    drawn && p.board.every((s) => !s.art || s.art.auto) ? h('p', { class: 'note warn' }, 'Estas escenas aún usan los dibujos automáticos. Toca «Replanear» para que la IA imagine una metáfora para cada frase.') : null,
     projectOptions(p, 'El estilo y el color cambian al momento. Para aplicar las animaciones, los lugares, las tomas y los cortes toca «Replanear» (usa la IA) u «Otra dirección» (sin IA).'),
     h('div', { class: 'scenes' }, p.board.map((s, i) => {
       const head = h('input', { value: s.headline, onchange: async (e) => { s.headline = e.target.value; await save(); } });
@@ -517,9 +585,77 @@ function scenesTab(p) {
           } catch { toast('No se pudo leer esa imagen.', 'err'); }
         } }, s.img ? '📷 Cambiar foto' : '📷 Foto de fondo'),
         s.img ? h('button', { class: 'link', onclick: async () => { await ST.deleteImage(S.session, s.img); delete s.img; await save(); route(); } }, 'Quitar') : null);
+      if (drawn) return artScene(p, s, i, photo);
       return h('div', { class: 'scene' }, h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), kind, icon), head, h('small', {}, s.text), direction(s, i), photo);
     })),
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: plan }, '↻ Replanear'), h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/voz`) }, 'Siguiente: voz ›')));
+}
+
+// ── scenes of an illustrated reel ──
+const TNAMES = { solo: 'Un dibujo en grande', contra: 'Frente a frente', entra: 'Uno entra en otro', cambio: 'Se transforma', choque: 'Choque', escudo: 'Escudo que protege', rodea: 'Lo rodean', lupa: 'Bajo la lupa', conteo: 'Conteo (5 de 6)', numero: 'Cifra gigante', barras: 'Dos barras', pasos: 'Pasos con flechas', lista: 'Lista', tiempo: 'Línea de tiempo', globo: 'Habla en un globo' };
+const TFIELDS = { solo: ['a', 'b', 'ta', 'fx'], contra: ['a', 'sign', 'b', 'ta', 'tb'], entra: ['a', 'b', 'ta', 'tb'], cambio: ['a', 'b', 'ta', 'tb'], choque: ['a', 'b', 'ta', 'tb'], escudo: ['a', 'b', 'ta', 'tb'], rodea: ['a', 'b', 'ta'], lupa: ['a', 'b', 'tb'], conteo: ['a', 'm', 'n'], numero: ['a', 'value', 'ta'], barras: ['a', 'ta', 'la', 'b', 'tb', 'lb'], pasos: ['items'], lista: ['items'], tiempo: ['a', 'ta', 'tb', 'b'], globo: ['a', 'say', 'b'] };
+const FNAMES = { ta: 'Etiqueta 1', tb: 'Etiqueta 2', say: 'Lo que dice', value: 'Cifra', n: 'De un total de', m: 'Se encienden', la: 'Altura 1 (%)', lb: 'Altura 2 (%)' };
+const SIGN_NAMES = { '': 'Nada', x: '✕ Se corta', '>': '→ Causa', '+': '+ Más', '=': '= Igual', vs: 'VS' };
+const FX_NAMES = { '': 'Ninguno', ondas: 'Ondas', destellos: 'Destellos', alerta: 'Alerta', latido: 'Latido', duerme: 'Duerme', lluvia: 'Lluvia del segundo dibujo' };
+
+function drawingIcon(p, ref, size = 64) {
+  const cv = h('canvas', { width: size * 2, height: size * 2, class: 'dib', style: `width:${size}px;height:${size}px` }), x = cv.getContext('2d'), src = ref?.[0] === '#' ? p.draws?.[ref.slice(1)] : PROPS[ref];
+  x.translate(size, size); x.scale(size / 190, size / 190);
+  if (src) paintSvg(x, src);
+  return cv;
+}
+
+// Every drawing of the app and of this reel. Resolves the chosen one, '' for none, or undefined when closed.
+function pickDrawing(p, { none = false } = {}) {
+  return new Promise((done) => {
+    const grid = h('div', { class: 'dgridp' }), find = h('input', { placeholder: 'Buscar: cerebro, virus, perro…', oninput: () => paint() });
+    const end = (v) => { window.removeEventListener('hashchange', leave); ov.remove(); done(v); }, leave = () => end(undefined);
+    const cell = (ref) => h('button', { class: 'dcell', onclick: () => end(ref) }, drawingIcon(p, ref, 60), h('small', {}, ref.replace(/^#/, '').replace(/_/g, ' ')));
+    const ask = h('input', { placeholder: 'Ej.: una medusa transparente con luces', maxlength: 160 });
+    const make = async () => {
+      if (!ask.value.trim()) return toast('Escribe qué quieres que dibuje.');
+      const d = await busy('Dibujando con IA…', (log) => SC.newDrawing(cfg(), ask.value.trim(), { log }));
+      if (!d) return;
+      let name = d.name; for (let i = 2; p.draws?.[name]; i++) name = `${d.name.slice(0, 20)}_${i}`;
+      p.draws = { ...(p.draws || {}), [name]: d.svg }; await save(); end(`#${name}`);
+    };
+    const plain = (x) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const paint = () => {
+      const q = plain(find.value.trim()), names = [...Object.keys(p.draws || {}).map((k) => `#${k}`), ...PROP_NAMES].filter((k) => k.replace(/_/g, ' ').includes(q));
+      grid.replaceChildren(...(none ? [h('button', { class: 'dcell', onclick: () => end('') }, h('span', { class: 'dnone' }, '∅'), h('small', {}, 'ninguno'))] : []), ...names.map(cell), ...(names.length ? [] : [h('p', { class: 'fine' }, 'No hay un dibujo con ese nombre. Pídeselo a la IA abajo.')]));
+    };
+    const ov = h('div', { class: 'sheet', onclick: (e) => { if (e.target === ov) leave(); } }, h('div', { class: 'sheetin' },
+      h('div', { class: 'ph' }, h('h3', {}, 'Elige un dibujo'), h('button', { class: 'link', onclick: leave }, 'Cerrar')), find, grid,
+      h('label', {}, '✨ Que la IA dibuje otro'), h('div', { class: 'askrow' }, ask, h('button', { class: 'ghost small', onclick: make }, 'Dibujar'))));
+    window.addEventListener('hashchange', leave);
+    paint(); document.body.append(ov);
+  });
+}
+
+function artScene(p, s, i, photo) {
+  const last = i === p.board.length - 1, hid = SC.isHidden(p, s.text);
+  const top = (mid) => h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), mid, h('button', { class: 'ghost small', 'aria-label': hid ? 'Mostrar el texto' : 'Ocultar el texto', title: hid ? 'Texto oculto' : 'Texto en pantalla', onclick: async () => { SC.setHidden(p, s.text, !hid); await save(); route(); } }, hid ? '🔇' : '👁'));
+  if (last) return h('div', { class: 'scene' }, top(h('b', {}, 'Cierre con suscripción')), h('small', {}, s.text), photo);
+  const art = fillArt(s.art || autoArt(s, i, p.board.length), s);
+  const put = async (x, redraw = true) => { s.art = { ...art, ...x }; delete s.art.auto; for (const k of Object.keys(s.art)) if (s.art[k] === '') delete s.art[k]; s.art = fillArt(s.art, s); await save(); if (redraw) route(); };
+  const pick = (k) => h('button', { class: 'dpick', onclick: async () => { const v = await pickDrawing(p, { none: !TEMPLATES[art.t].need.includes(k) }); if (v !== undefined) put({ [k]: v }); } }, art[k] ? drawingIcon(p, art[k], 54) : h('span', { class: 'dnone' }, '+'), h('small', {}, k === 'a' ? 'Dibujo 1' : 'Dibujo 2'));
+  const text = (k) => field(FNAMES[k], h('input', { value: art[k] ?? '', maxlength: k === 'say' ? 60 : 28, onchange: (e) => put({ [k]: e.target.value.trim() }) }));
+  const num = (k, lo, hi) => field(FNAMES[k], h('input', { type: 'number', inputmode: 'numeric', min: lo, max: hi, value: art[k], onchange: (e) => put({ [k]: Math.max(lo, Math.min(hi, Math.round(Number(e.target.value)) || lo)) }) }));
+  const sel = (label, k, table) => field(label, h('select', { onchange: (e) => put({ [k]: e.target.value }) }, Object.entries(table).map(([v, l]) => h('option', { value: v, selected: v === (art[k] || '') }, l))));
+  const item = (it, j) => h('div', { class: 'sh' }, h('button', { class: 'dpick sm', onclick: async () => { const v = await pickDrawing(p); if (v) put({ items: art.items.map((x, q) => (q === j ? { ...x, d: v } : x)) }); } }, drawingIcon(p, it.d, 40)),
+    h('input', { value: it.t, maxlength: 28, onchange: (e) => put({ items: art.items.map((x, q) => (q === j ? { ...x, t: e.target.value.trim() } : x)) }) }),
+    art.items.length > 2 ? h('button', { class: 'ghost small', 'aria-label': 'Quitar', onclick: () => put({ items: art.items.filter((_, q) => q !== j) }) }, '✕') : null);
+  const fields = TFIELDS[art.t], rest = fields.filter((k) => !['a', 'b', 'items'].includes(k));
+  const draw = { sign: () => sel('Entre los dos', 'sign', SIGN_NAMES), fx: () => sel('Efecto', 'fx', Object.fromEntries(Object.entries(FX_NAMES).filter(([k]) => !k || FX.includes(k)))), n: () => num('n', 2, 24), m: () => num('m', 0, 24), la: () => num('la', 5, 100), lb: () => num('lb', 5, 100) };
+  return h('div', { class: 'scene' },
+    top(h('select', { 'aria-label': 'Animación', onchange: (e) => put({ t: e.target.value }) }, Object.entries(TNAMES).map(([k, v]) => h('option', { value: k, selected: k === art.t }, v)))),
+    h('small', {}, s.text),
+    field('Titular · *entre asteriscos* va en color', h('input', { value: art.head || '', maxlength: 60, onchange: (e) => put({ head: e.target.value.trim() }) })),
+    h('div', { class: 'dpicks' }, fields.filter((k) => k === 'a' || k === 'b').map(pick),
+      h('button', { class: 'ghost small', onclick: async () => { const ok = await busy('Imaginando otra idea…', (log) => SC.newIdeas(cfg(), p, [i], { log })); if (ok) { await save(); route(); } } }, '🎲 Otra idea')),
+    fields.includes('items') ? h('div', { class: 'col' }, art.items.map(item), art.items.length < 4 ? h('button', { class: 'link', onclick: () => put({ items: [...art.items, { d: 'bien', t: 'Nuevo' }] }) }, '+ Agregar') : null) : null,
+    rest.length ? h('details', { class: 'dir' }, h('summary', {}, 'Etiquetas y detalles'), h('div', { class: 'dgrid' }, rest.map((k) => (draw[k] ? draw[k]() : text(k))))) : null,
+    photo);
 }
 
 // Photos are reduced to the video size before saving, to keep the phone's storage light.
@@ -575,23 +711,45 @@ function preview(p, { compact = false, from = 0.6 } = {}) {
   const draw = () => drawFrame(ctx, proj, t, { look: lookOf(p), theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle, images });
   canvas.redraw = () => { proj.opts = p.opts; proj.motion = p.motion; draw(); };
   if (p.board?.some((sc) => sc.img)) loadImages(p).then((x) => { images = x; draw(); });
+  // The music of the reel sounds here as it will in the video, on the same clock.
+  let mix = null, bed = null, song = null, songAt = 0;
+  const hush = () => { try { song?.stop(); } catch { /* it had ended */ } song = null; };
+  const sing = () => {
+    hush();
+    if (!playing || !bed || !mix) return;
+    const g = mix.createGain(); g.gain.value = MU.bedGain(p.music ?? 0.16, !!p.voiceDur);
+    song = mix.createBufferSource(); song.buffer = bed; song.connect(g).connect(mix.destination);
+    song.start(0, Math.min(t, bed.duration - 0.01)); songAt = mix.currentTime - t;
+  };
+  const tune = async () => {
+    if (compact || (p.music ?? 0.16) <= 0) return;
+    mix ||= new AudioContext();
+    if (mix.state === 'suspended') await mix.resume();
+    bed ||= await MU.renderBed(total, MU.scoreOf(p));
+  };
+  canvas.retune = async () => { bed = null; hush(); if (playing) { await tune(); sing(); } };
   const loop = (now) => {
     if (!playing) return;
     if (!canvas.isConnected) { stop(); return; }
     t += (now - last) / 1000;
     last = now;
-    if (t >= total) { t = 0; if (audio) { audio.pause(); audio.currentTime = 0; } }
+    if (t >= total) { t = 0; if (audio) { audio.pause(); audio.currentTime = 0; } sing(); }
     // The voice enters a little after the video and ends before it: the picture follows it while it sounds.
     if (audio && t >= SY.LEAD && t < SY.LEAD + p.voiceDur - 0.05) {
       if (audio.paused) audio.play().catch(() => {});
       else if (Math.abs(t - SY.LEAD - audio.currentTime) > 0.06) t = audio.currentTime + SY.LEAD;
     }
+    if (song && Math.abs(mix.currentTime - songAt - t) > 0.25) sing();
     bar.value = t; draw();
     raf = requestAnimationFrame(loop);
   };
   const play = async () => {
     playing = true; btn.textContent = '❚❚'; last = performance.now();
+    // The picture does not wait for the music: it joins in time as soon as it is ready.
+    if (!bed) tune().then(sing).catch(() => {});
+    await fonts;
     const blob = p.voiceDur ? await ST.loadVoice(S.session, p.id) : null;
+    last = performance.now();
     if (blob) {
       audioUrl ||= URL.createObjectURL(blob);
       audio ||= new Audio(audioUrl);
@@ -599,12 +757,15 @@ function preview(p, { compact = false, from = 0.6 } = {}) {
       audio.currentTime = Math.max(0, t - SY.LEAD);
       last = performance.now();
     }
+    if (!playing) return;
+    sing();
     raf = requestAnimationFrame(loop);
   };
-  const stop = () => { playing = false; btn.textContent = '▶'; cancelAnimationFrame(raf); audio?.pause(); };
+  const stop = () => { playing = false; btn.textContent = '▶'; cancelAnimationFrame(raf); audio?.pause(); hush(); if (!canvas.isConnected) { mix?.close(); mix = null; } };
   const btn = h('button', { class: 'play', onclick: () => (playing ? stop() : play()) }, '▶');
-  bar.oninput = () => { t = Number(bar.value); if (audio) audio.currentTime = Math.max(0, t - SY.LEAD); draw(); };
+  bar.oninput = () => { t = Number(bar.value); if (audio) audio.currentTime = Math.max(0, t - SY.LEAD); sing(); draw(); };
   requestAnimationFrame(draw);
+  fonts.then(draw);
   return h('div', { class: 'pvwrap' }, canvas, h('div', { class: 'pvbar' }, btn, bar));
 }
 
@@ -983,10 +1144,33 @@ async function saveAndShare(blob, name, { share = true } = {}) {
 
 const fileName = (p) => `${(p.title || 'reel').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'reel'}.mp4`;
 
+// 🎵 Music that follows the mood of the reel: the AI writes the score and the app plays it.
+function musicCard(p) {
+  const box = h('div', { class: 'card' }), retune = () => document.querySelectorAll('canvas.pv').forEach((x) => x.retune?.());
+  const set = async (score, mood) => { p.score = score; if (mood) p.mood = mood; await save(); paint(); retune(); };
+  let turn = 0;
+  function paint() {
+    const sc = MU.scoreOf(p), vol = p.music ?? 0.16, off = vol <= 0;
+    const loud = async (v) => { p.music = v; await save(); paint(); retune(); };
+    box.replaceChildren(h('h3', {}, '🎵 Música de fondo'),
+      h('p', { class: 'muted' }, off ? 'Sin música.' : `${sc.name ? `«${sc.name}» · ` : ''}${MU.MOODS[sc.mood].icon} ${MU.MOODS[sc.mood].name} · ${sc.bpm} pulsos por minuto · ${sc.by === 'ia' ? 'compuesta por la IA' : 'compuesta por la app'}`),
+      h('label', {}, 'Mood'),
+      h('div', { class: 'chips' }, Object.entries(MU.MOODS).map(([k, m]) => h('button', { class: `chip ${sc.mood === k ? 'on' : ''}`, 'aria-pressed': sc.mood === k ? 'true' : 'false', onclick: () => set(MU.autoScore(p, k), k) }, `${m.icon} ${m.name}`))),
+      h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: async () => {
+        const s = await busy('Componiendo la música…', (log) => MU.composeMusic(cfg(), p, { mood: p.mood || 'auto', log }));
+        if (s) { await set(s); toast(s.by === 'ia' ? '✔ Música nueva. Escúchala con ▶' : 'La IA no respondió: la compuso la app. Escúchala con ▶'); }
+      } }, '✨ Componer con IA'), h('button', { class: 'ghost', onclick: () => set(MU.autoScore(p, sc.mood, ++turn)) }, '🎲 Otra variación')),
+      p.mood ? h('button', { class: 'link', onclick: async () => { delete p.mood; await set(MU.autoScore(p)); } }, 'Que el mood siga al guion') : '',
+      field('Volumen', h('input', { type: 'range', min: 0, max: 0.4, step: 0.02, value: vol, onchange: (e) => loud(Number(e.target.value)) })),
+      h('p', { class: 'fine' }, 'Es música original: la IA escribe los acordes, la melodía y el ritmo, y la app los toca. Con voz, suena detrás; sin voz, sube sola.'));
+  }
+  paint();
+  return box;
+}
+
 function videoTab(p) {
   if (!p.board) return h('div', { class: 'empty' }, h('p', {}, 'Primero planea las escenas.'), h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/escenas`) }, 'Ir a escenas'));
   const c = cfg();
-  const music = h('input', { type: 'range', min: 0, max: 0.4, step: 0.02, value: p.music ?? 0.16, onchange: async (e) => { p.music = Number(e.target.value); await save(); } });
   const themes = h('div', { class: 'chips' }, Object.entries(THEMES).map(([id, th]) =>
     h('button', { class: `chip theme ${themeOf(p) === id ? 'on' : ''}`, style: `--c:${th.accent}`, onclick: async () => { S.data.settings.theme = p.theme = id; if (p.opts) p.opts.theme = id; await save(); route(); } }, th.name)));
   const bar = h('div', { class: 'progress' }, h('i'));
@@ -996,7 +1180,8 @@ function videoTab(p) {
       const voiceBuffer = blobV ? await EN.decode(blobV) : null;
       const proj = { ...p, times: SC.phraseTimes(p, p.voiceDur) };
       const images = await loadImages(p);
-      return exportMp4(proj, { look: lookOf(p), theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, images }, {
+      await fonts;
+      return exportMp4(proj, { look: lookOf(p), theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, score: MU.scoreOf(p), images }, {
         voiceBuffer, onProgress: (x) => { log(`${Math.round(x * 100)} %`); bar.firstChild.style.width = `${x * 100}%`; },
       });
     });
@@ -1010,8 +1195,10 @@ function videoTab(p) {
   };
   return h('div', {},
     preview(p),
-    h('div', { class: 'card' }, h('label', {}, `Estilo de animación · ${Object.keys(LOOKS).length}`), lookPicker(p),
-      h('label', {}, 'Color'), themes, LOOKS[lookOf(p)]?.p ? h('p', { class: 'muted' }, 'Este estilo trae sus propios colores. El tema se usa en Limpio, Letrero neón y Tipografía cinética.') : null, h('label', {}, 'Volumen de la música'), music),
+    musicCard(p),
+    kindOf(p) === 'ilustrado' ? h('div', { class: 'card' }, h('h3', {}, 'Colores'), h('div', { class: 'chips' }, Object.entries(PALETTES).map(([id, x]) => h('button', { class: `chip theme ${paletteOf(p) === id ? 'on' : ''}`, style: `--c:${x.stops[0]}`, onclick: async () => { p.pal = id; if (p.opts) p.opts.pal = id; await save(); route(); } }, x.name))))
+      : h('div', { class: 'card' }, h('label', {}, `Estilo de animación · ${Object.keys(LOOKS).length}`), lookPicker(p),
+        h('label', {}, 'Color'), themes, LOOKS[lookOf(p)]?.p ? h('p', { class: 'muted' }, 'Este estilo trae sus propios colores. El tema se usa en Limpio, Letrero neón y Tipografía cinética.') : null),
     !canExport() ? h('div', { class: 'note warn' }, 'Este navegador no puede exportar video. Usa la app de Android o Chrome actualizado.') : null,
     bar,
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: () => exportIt(false) }, '⬇ Guardar MP4'), h('button', { class: 'primary', onclick: () => exportIt(true) }, '↗ Exportar y compartir')),
@@ -1190,6 +1377,7 @@ const ext = (href, label) => h('a', { class: 'ext', href, target: '_blank', rel:
 const IMG = (n) => `${import.meta.env.BASE_URL}guide/${n}`;
 
 function useEngine(baseUrl, apiKey, extra = {}) {
+  LLM.forgetRank();
   S.data.settings = { ...S.data.settings, baseUrl, apiKey, model: 'auto', ...extra };
   for (const k of ['pc', 'phone']) if (!(k in extra)) delete S.data.settings[k];
   return save();
@@ -1249,7 +1437,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.7 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.8 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.
@@ -1323,8 +1511,25 @@ const TERMUX_PAGE = 'https://f-droid.org/packages/com.termux/';
 const manualSteps = (cmd) => h('ol', { class: 'steps' },
   h('li', {}, h('b', {}, 'Instala Termux'), ' desde F-Droid (la de Google Play está limitada). ', ext(TERMUX_PAGE, 'Descargar Termux')),
   h('li', {}, h('b', {}, 'Abre Termux y pega este comando'), ' (mantén pulsada la pantalla › Paste) y pulsa Enter:', command(cmd)),
-  h('li', {}, h('b', {}, 'Agrega tus claves'), ' en el menú que aparece (si Android pregunta si Termux puede seguir en segundo plano, acepta): Gemini o Groq son gratis. También puedes usar tu propia IA (Ollama, LM Studio…).'),
+  h('li', {}, h('b', {}, 'Agrega tus claves'), ' en el menú que aparece (si Android pregunta si Termux puede seguir en segundo plano, acepta). Gemini o Groq son gratis; Claude, de pago, da la mejor calidad. Agrega las que quieras: el menú sigue abierto hasta que escribas 0.'),
   h('li', {}, h('b', {}, 'Conecta: '), native() ? 'al terminar, Termux abre esta app y pregunta si quieres usarlo. Acepta y listo.' : 'copia aquí la clave que muestra Termux al terminar.'));
+
+// How to add more providers from Termux. Shown in «Servidor en este teléfono» and in the guide.
+const moreKeys = (where) => [
+  h('ol', { class: 'steps' },
+    h('li', {}, native() && cfg().phone ? ['Toca ', h('b', {}, '🔑 Claves'), `${where}, o escribe esto en Termux:`] : 'Escribe esto en Termux:', command('reelforge claves')),
+    h('li', {}, 'Escribe el número o el nombre del proveedor y pulsa Enter.'),
+    h('li', {}, 'Cuando pregunte «¿Abro esa página?», pulsa Enter. En el navegador inicia sesión, crea la clave y cópiala.'),
+    h('li', {}, 'Vuelve a Termux, mantén pulsada la pantalla › Paste y pulsa Enter. La clave no se ve al pegarla: es normal. Se comprueba en ese momento.'),
+    h('li', {}, 'El menú vuelve a salir para agregar otra. Escribe 0 cuando termines.')),
+  h('h4', {}, 'Cuál elegir'),
+  h('ul', {},
+    h('li', {}, h('b', {}, 'La mejor calidad: '), 'Claude (Anthropic). Se paga por uso. Atajo:', command('reelforge claves claude')),
+    h('li', {}, h('b', {}, 'Claude, GPT y Gemini con una sola clave: '), 'OpenRouter con saldo o Vercel AI Gateway.'),
+    h('li', {}, h('b', {}, 'Gratis: '), 'Gemini primero; después Groq y NVIDIA. Con dos o tres, si una llega a su límite sigue otra.'),
+    h('li', {}, h('b', {}, 'Otra que no está en la lista: '), 'escribe «m» para ver 27 más, u «o» para poner la dirección y la clave de cualquier servicio compatible con OpenAI.')),
+  h('p', { class: 'fine' }, 'Al elegir Claude, Termux recomienda el Sonnet más nuevo: escribe muy bien y cuesta menos que Opus. Pon un límite de gasto en tu cuenta. Desconfía de las páginas que regalan «Claude gratis sin límite»: verían todo lo que escribes.'),
+  h('p', {}, 'Después, en Ajustes toca «⚡ Máxima potencia» para que ReelForge use los modelos más fuertes de tu servidor.')];
 
 // In the Android app: buttons that install and open the server. They look again every time the person comes back.
 const Termux = registerPlugin('Termux');
@@ -1401,8 +1606,9 @@ function phoneView() {
     h('div', { class: 'card' }, h('h3', {}, native() ? 'O conéctalo a mano' : 'Conectar'),
       h('p', { class: 'fine' }, 'En Termux escribe «reelforge conectar» para ver la dirección y la clave.'),
       field('Dirección', address), field('Clave', key), h('button', { class: 'primary', onclick: doIt }, 'Conectar')),
+    h('details', { class: 'card help', open: !!c.phone }, h('summary', {}, '🔑 Agregar más APIs: Claude, GPT, Gemini…'), moreKeys(', aquí arriba')),
     h('details', { class: 'card help' }, h('summary', {}, 'Comandos útiles en Termux'),
-      h('ul', {}, [['reelforge iniciar', 'lo enciende (por ejemplo, después de reiniciar el teléfono)'], ['reelforge claves', 'agrega o quita claves'], ['reelforge probar', 'comprueba que la IA responde'],
+      h('ul', {}, [['reelforge iniciar', 'lo enciende (por ejemplo, después de reiniciar el teléfono)'], ['reelforge claves', 'agrega o quita claves: 43 servicios y el tuyo propio'], ['reelforge claves claude', 'va directo a ese proveedor'], ['reelforge probar', 'comprueba que la IA responde'],
         ['reelforge detener', 'lo apaga'], ['reelforge panel', 'abre el panel completo'], ['reelforge autoinicio', 'arranca solo con el teléfono'], ['reelforge actualizar', 'instala la versión nueva'], ['reelforge quitar', 'lo borra todo']]
         .map(([k, t]) => h('li', {}, h('code', {}, k), ` — ${t}`)))),
     h('details', { class: 'card help' }, h('summary', {}, 'Si deja de responder'),
@@ -1576,13 +1782,14 @@ function guideView() {
         h('li', {}, h('b', {}, '✳ Claude o ChatGPT: '), 'directo con tu clave API de pago de Anthropic u OpenAI.'),
         h('li', {}, h('b', {}, '🔌 IP y clave API: '), 'escribes la IP de tu PC y la clave. Sirve en la página web (Chrome o Edge) y en la app, y también para un servidor propio o un túnel.'))),
     h('details', { class: 'card help', open: true }, h('summary', {}, '☁ Alimentar Mi servidor'),
-      h('p', {}, 'En Ajustes › Mi servidor verás tu dirección, tu clave y la lista de proveedores. Para cada uno: «Obtener clave» › crea la clave › cópiala › pégala › «Guardar». La app la comprueba al momento.'),
+      h('p', {}, 'En Ajustes › Mi servidor verás tu dirección, tu clave y la lista de proveedores gratis. (Para usar Claude ve a «Claude o ChatGPT» o al servidor en el teléfono.) Para cada uno: «Obtener clave» › crea la clave › cópiala › pégala › «Guardar». La app la comprueba al momento.'),
       fig('rf-servidor.webp', 'Mi servidor: (1) tu dirección y tu clave, generadas con tu correo; (2) «Obtener clave» abre la página del proveedor; (3) pega la clave y toca «Guardar».'),
       providerSteps(),
       h('button', { class: 'primary', onclick: () => go('#/ajustes/nube') }, 'Ir a Mi servidor')),
     h('details', { class: 'card help' }, h('summary', {}, '📱 Servidor en el teléfono con Termux'),
       h('p', {}, 'Instala Termux desde F-Droid, ábrelo, pega este comando y sigue el menú:'), command(TERMUX_CMD),
-      h('button', { class: 'primary', onclick: () => go('#/ajustes/telefono') }, 'Ver los pasos')),
+      h('h4', {}, 'Agregar más APIs'), moreKeys(' en Ajustes › Servidor en este teléfono'),
+      h('button', { class: 'primary', onclick: () => go('#/ajustes/telefono') }, 'Ir a Servidor en este teléfono')),
     h('details', { class: 'card help' }, h('summary', {}, '💻 FreeLLMAPI en la PC: obtener la clave'),
       h('ol', { class: 'steps' },
         h('li', {}, 'Instala ReelForge para Windows y abre Configuración › IA generativa. Toca «Encender» y luego «Abrir panel»: se abre el panel de FreeLLMAPI en http://127.0.0.1:31415.'),
@@ -1605,7 +1812,22 @@ function guideView() {
       h('p', {}, 'FreeLLMAPI escucha sólo en la PC. Para llegar desde datos móviles, publícalo con un túnel HTTPS:'),
       h('pre', {}, 'cloudflared tunnel --url http://127.0.0.1:31415'),
       h('p', {}, 'Copia la dirección https://….trycloudflare.com que aparece y ponla en «IP y clave API» con tu clave freellmapi-. También sirve Tailscale (la IP 100.x de tu PC). Cuida esa dirección: quien tenga la clave puede usar tu servidor.'),
-      ext('https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/', 'Instrucciones de Cloudflare Tunnel')));
+      ext('https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/', 'Instrucciones de Cloudflare Tunnel')),
+    h('div', { class: 'ptitle' }, h('h2', {}, 'Cómo sacarle más calidad')),
+    h('details', { class: 'card help' }, h('summary', {}, '🎨 Escenas ilustradas'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'En Crear deja elegido «Ilustrado». La IA imagina una metáfora para cada frase y la app la dibuja y la anima.'),
+        h('li', {}, 'En la pestaña Escenas puedes cambiar los dibujos y el movimiento de cada frase.'),
+        h('li', {}, 'Mientras más fuerte sea el modelo, mejores ideas: usa potencia Alta o Máxima y, si puedes, Claude.')),
+      h('p', { class: 'fine' }, 'Los modelos gratis dan buenos resultados, pero no siempre igualan a Claude. Si las escenas no te convencen, toca «↻ Replanear» o cambia los dibujos a mano.')),
+    h('details', { class: 'card help' }, h('summary', {}, '💬 Más diálogo, visible o sólo narrado'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'En la pestaña Guion abre «➕ Más diálogo o contenido».'),
+        h('li', {}, 'Elige qué agregar (diálogo, contexto, un ejemplo o detallar los datos) y cuántas frases.'),
+        h('li', {}, 'Elige «👁 Mostrar el texto» o «🔇 Sólo narrarlo» y toca «➕ Generar más contenido».'),
+        h('li', {}, 'En «Qué se lee en pantalla» cambias cada frase cuando quieras. Las ocultas se narran y tienen dibujo, pero no salen escritas.'))),
+    h('details', { class: 'card help' }, h('summary', {}, '🎵 Música según el mood'),
+      h('p', {}, 'La IA escribe una música original según el tono del guion. En la pestaña Video puedes elegir otro mood, tocar «✨ Componer con IA» para otra versión o bajar el volumen. No usa canciones de nadie.')));
 }
 
 if ('serviceWorker' in navigator && !native() && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
