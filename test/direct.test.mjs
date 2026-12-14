@@ -107,3 +107,16 @@ test('el instalador lleva la huella del paquete publicado', () => {
   assert.ok(sh.includes(`SHA256=${sha}`));
   assert.ok(!sh.includes('\r'));
 });
+
+test('el comando de los botones es el mismo en la app, en Android y en el instalador', () => {
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  const java = read('android/app/src/main/java/io/github/humanx123/reelforge/TermuxPlugin.java').match(/INSTALL = "([^"]+)"/)[1];
+  const js = read('src/main.js').match(/TERMUX_CMD = '([^']+)'/)[1];
+  assert.equal(java, `${js} -s -- --botones`);
+  assert.ok(read('public/termux.sh').includes('--botones)'));
+});
+
+test('ningún manejador de teclado cancela las teclas al devolver false', () => {
+  const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(main, /onkey(down|press|up)\s*[=:]\s*\(?\w*\)?\s*=>\s*[^{\s]/);
+});

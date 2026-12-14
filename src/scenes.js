@@ -5,6 +5,8 @@ import { skillBlock, isOn } from './skills.js';
 import { askJson, POWERS } from './llm.js';
 import { LEAD, validMarks } from './sync.js';
 import { PLACES, ACTIONS, SHOTS, CUTS, PAIRS, varied } from './director.js';
+import { LOOKS } from './looks.js';
+import { cleanOptions, budget, offBy, scriptBlock, lookBlock, boardBlock, fit } from './options.js';
 
 export const KINDS = ['hook', 'stat', 'icon', 'compare', 'list', 'warning', 'process', 'cta'];
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
@@ -35,16 +37,29 @@ export function phraseTimes(p, voiceDuration = 0, { pace = 2.7 } = {}) {
 export const videoLength = (times) => (times.length ? times[times.length - 1].end + 1.6 : 6);
 
 // ── prompts ──
-export function scriptPrompt(topic, s, { source = '' } = {}) {
+export function scriptPrompt(topic, s, { source = '', options } = {}) {
+  const b = budget(options);
   return `Eres guionista de un canal de ${s.niche || 'divulgación'} en YouTube Shorts, Instagram Reels y TikTok. Escribe en ${s.lang === 'en' ? 'inglés' : 'español'} el guion de un video vertical.
 
 Tema: ${topic}
-${source ? `Fuente o notas del usuario (respétalas):\n${source}\n` : ''}${skillBlock(s, 'guion')}${skillBlock(s, 'hook')}
+${source ? `Fuente o notas del usuario (respétalas):\n${source}\n` : ''}${skillBlock(s, 'guion')}${skillBlock(s, 'hook')}${scriptBlock(options)}
 Responde SOLO con JSON:
 {"title": "título interno, máx. 60 caracteres",
  "hook": "primera frase, el gancho",
- "script": "el cuerpo: de 4 a 7 frases, cada una en su propia línea",
- "cta": "última frase: una pregunta o invitación corta, máx. 10 palabras"}`;
+ "script": "el cuerpo: ${b.body} ${b.body === 1 ? 'frase' : 'frases, cada una en su propia línea'}",
+ "cta": "última frase: una pregunta o invitación corta, máx. ${b.cta} palabras"${lookBlock(options)}}`;
+}
+
+// The models count badly, so the app measures the script and asks for exactly the missing or extra words.
+export function lengthPrompt(p, s, options, source = '') {
+  const b = budget(options), n = phrases(p).reduce((a, x) => a + wordsOf(x), 0), more = n < b.words;
+  return `Este guion de video corto debe durar ${b.seconds} segundos y ${more ? 'se queda corto' : 'se pasa'}: tiene ${n} palabras y necesita entre ${b.min} y ${b.max}.
+${more ? `Agrega unas ${b.words - n} palabras con explicación, contexto o consecuencias que ya estén en el tema o en la fuente. No inventes cifras ni estudios.` : `Quita unas ${n - b.words} palabras: elimina lo menos importante sin perder el dato central ni el sentido.`}
+Mantén el gancho, el tema y el idioma. El cuerpo queda en ${b.body} ${b.body === 1 ? 'frase' : 'frases'} de unas ${b.per} palabras.
+${source ? `Fuente o notas del usuario (respétalas):\n${source}\n` : ''}${scriptBlock(options)}
+Guion actual: ${JSON.stringify({ title: p.title, hook: p.hook, script: p.script, cta: p.cta })}
+
+Responde SOLO con JSON: {"title": "", "hook": "", "script": "una frase por línea", "cta": ""}`;
 }
 
 export function hooksPrompt(p, s, n) {
@@ -82,7 +97,7 @@ Dirección de cada escena:
 - "cut" (cómo entra la escena): ${Object.keys(CUTS).join(', ')}.
 
 Iconos válidos: ${ICON_NAMES.join(', ')}.
-${skillBlock(s, 'escenas')}
+${skillBlock(s, 'escenas')}${boardBlock(p.opts)}
 Reglas: "keyword" = 1 a 3 palabras LITERALES de la frase; "headline" máx. 4 palabras; "mood" = "alerta", "asombro", "calma" o "positivo".${s.power === 'maxima' ? '\nBusca la metáfora visual más clara y memorable de cada frase.' : ''}
 
 Responde SOLO con JSON: {"scenes": [{"kind","keyword","headline","icon","value","label","a","b","items","mood","place","action","icon2","shots","cut"}, …]} con exactamente ${list.length} escenas.`;
@@ -94,7 +109,7 @@ export function reviewPrompt(p, s, board) {
 Frases:
 ${list.map((x, i) => `${i + 1}. ${x}`).join('\n')}
 Iconos válidos: ${ICON_NAMES.join(', ')}.
-${skillBlock(s, 'escenas')}
+${skillBlock(s, 'escenas')}${boardBlock(p.opts)}
 Storyboard: ${JSON.stringify({ scenes: board })}
 Responde SOLO con el JSON corregido: {"scenes": [...]}`;
 }
@@ -159,17 +174,37 @@ export function normalizeBoard(raw, p) {
 }
 
 // ── the whole pipeline ──
+const readScript = (raw, was) => ({
+  title: String(raw.title || was.title || '').trim().slice(0, 80),
+  hook: String(raw.hook || was.hook || '').trim(),
+  script: splitScript(Array.isArray(raw.script) ? raw.script.join('\n') : raw.script).join('\n'),
+  cta: String(raw.cta || was.cta || '').trim(),
+});
 export async function writeScript(cfg, topic, opts = {}) {
   opts.log?.('Escribiendo el guion…');
-  const raw = await askJson(cfg, scriptPrompt(topic, cfg, opts), opts);
-  const p = {
-    title: String(raw.title || topic).trim().slice(0, 80),
-    hook: String(raw.hook || '').trim(),
-    script: splitScript(raw.script).join('\n'),
-    cta: String(raw.cta || '').trim(),
-  };
-  if (!p.hook || !p.script) throw new Error('El modelo no escribió un guion completo. Intenta otra vez.');
-  return p;
+  const options = cleanOptions(opts.options);
+  const raw = await askJson(cfg, scriptPrompt(topic, cfg, { ...opts, options }), opts);
+  const first = readScript(raw, { title: topic });
+  if (!first.hook || !first.script) throw new Error('El modelo no escribió un guion completo. Intenta otra vez.');
+  const p = await fitLength(cfg, first, options, opts);
+  const look = options.look === 'auto' ? raw.look : options.look;
+  return { ...p, ...(typeof look === 'string' && Object.hasOwn(LOOKS, look) && { look }), opts: options };
+}
+
+// Up to two corrections until the script lasts what was asked. The closest version wins, and a failed correction never
+// loses the script that was already written.
+export const scriptSeconds = (p) => videoLength(phraseTimes({ hook: p.hook, script: p.script, cta: p.cta }));
+export async function fitLength(cfg, script, options, opts = {}) {
+  let best = script;
+  const gap = (x) => Math.abs(scriptSeconds(x) - options.seconds);
+  for (let i = 0; i < (cfg.power === 'rapida' ? 1 : 2) && offBy(scriptSeconds(best), options.seconds); i++) {
+    opts.log?.(`Dura ${Math.round(scriptSeconds(best))} s. Ajustando a ${options.seconds} s…`);
+    try {
+      const next = readScript(await askJson(cfg, lengthPrompt(best, cfg, options, opts.source), opts), best);
+      if (next.script && gap(next) < gap(best)) best = next;
+    } catch (e) { if (opts.signal?.aborted) throw e; opts.log?.(`Ajuste omitido: ${e.message}`); }
+  }
+  return best;
 }
 
 export async function hookVariants(cfg, p, opts = {}) {
@@ -187,7 +222,7 @@ export async function planScenes(cfg, p, { log = () => {}, signal } = {}) {
     log(`Revisión de dirección ${i + 1}/${reviews}…`);
     try { board = normalizeBoard(await askJson(cfg, reviewPrompt(p, cfg, board), { log, signal }), p); } catch (e) { log(`Revisión omitida: ${e.message}`); }
   }
-  return varied(board);
+  return varied(fit(board, p.opts));
 }
 
 export async function publishTexts(cfg, p, opts = {}) {

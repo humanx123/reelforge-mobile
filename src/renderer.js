@@ -3,6 +3,7 @@
 import { ICONS } from './icons.js';
 import { LOOKS, resolve, enterScene, paintInk, onColor } from './looks.js';
 import { direct, hash, rng } from './director.js';
+import { limitsOf } from './options.js';
 import { drawStage, cameraOf, cutMove, cutEnter, cutOver } from './stage.js';
 
 export const W = 1080;
@@ -395,7 +396,7 @@ export function drawFrame(ctx, proj, t, opts = {}) {
   const dur = end - start;
   const slt = Math.max(0, tt - start);
   // «Cine»: a stage with a moving camera. «Simple» keeps the flat drawings.
-  const plan = sc && proj.motion !== 'simple' ? direct(proj.board, proj.id, proj.take) : null;
+  const plan = sc && proj.motion !== 'simple' ? direct(proj.board, proj.id, proj.take, limitsOf(proj.opts)) : null;
   const d = plan?.[idx], nextCut = plan?.[idx + 1]?.cut;
   ctx.save();
   if (d) {

@@ -253,3 +253,21 @@ input.code { font-size: 26px; letter-spacing: .3em; text-align: center; font-wei
 .check input { width: 20px; height: 20px; flex: none; }
 .cmd { margin: 8px 0; }
 .cmd pre { margin: 0 0 6px; white-space: pre-wrap; word-break: break-all; user-select: all; }
+
+/* Opciones del reel */
+.opts .chips { margin-top: 2px; }
+.opts .chip.on, .popts .chip.on { background: #2a140c; }
+.opts .fine { margin: 8px 0 0; }
+.opts .looks { margin: 0 -16px; padding-left: 16px; padding-right: 16px; scroll-padding: 0 16px; }
+.opts details { margin-top: 10px; }
+.lookai { aspect-ratio: 9/16; border-radius: 10px; display: grid; place-items: center; font-size: 30px; background: linear-gradient(160deg, #3a1a0e, #1b1024); }
+.secsrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.secsrow .fine { margin: 0; }
+.secs { width: 96px; }
+.popts > summary { line-height: 1.35; }
+/* Termux */
+.btnlink { display: block; text-align: center; text-decoration: none; }
+.tstate { font-weight: 700; margin-bottom: 10px; }
+.note.paste { margin: 14px 0; }
+.row.wrap { flex-wrap: wrap; }
+.row.wrap > * { flex: 1 1 40%; }

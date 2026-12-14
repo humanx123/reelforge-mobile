@@ -56,7 +56,11 @@ const ACTORS = [['virus', /virus|sarampion|gripe/], ['bacteria', /bacteri|microb
   ['dog', /perro/], ['mosquito', /mosquito/], ['leaf', /planta|hoja/], ['sun', /\bsol\b|calor/], ['sleep', /sueno|dormi/], ['cell', /celula/], ['lungs', /pulmon|respir/], ['money', /dinero|cuesta|pago/]];
 const second = (text, first) => ACTORS.find(([n, re]) => n !== first && ICON_NAMES.includes(n) && re.test(text))?.[0];
 
-export function direct(board, id = '', take = 0) {
+// `only` holds the lists the person chose in «Crear» (places, actions, shots, cuts). They limit what is chosen here;
+// what a scene already says is kept, because the person can change any scene by hand.
+export function direct(board, id = '', take = 0, only = {}) {
+  const within = (pool, list) => { const ok = list ? pool.filter((x) => list.includes(x)) : pool; return ok.length ? ok : pool; };
+  const can = (x, list) => !list || list.includes(x);
   const base = (hash(id || 'reel') + (take | 0) * 7919) >>> 0;
   const r = rng(base);
   for (let i = 0; i < 5; i++) r();
@@ -80,7 +84,7 @@ export function direct(board, id = '', take = 0) {
     let place = PLACES[sc.place] ? sc.place : '';
     if (!place) {
       const guess = byWords(PLACE_WORDS, text);
-      place = guess && guess !== lastPlace && !(take && r() < 0.4) ? guess : fresh(Object.keys(PLACES), [lastPlace], 1);
+      place = guess && guess !== lastPlace && can(guess, only.places) && !(take && r() < 0.4) ? guess : fresh(within(Object.keys(PLACES), only.places), [lastPlace], 1);
     }
     lastPlace = place;
 
@@ -89,23 +93,29 @@ export function direct(board, id = '', take = 0) {
       const guess = byWords(ACTION_WORDS, text);
       // By chance, only actions that claim nothing: breaking, growing or invading need words that say so.
       const neutral = ['late', 'cae', 'gira', 'viaja', 'aparece', ...(icon2 ? ['orbita', 'rodea'] : [])];
-      action = guess && !usedActions.slice(-2).includes(guess) && (icon2 || !PAIRS.includes(guess)) ? guess
-        : fresh(neutral, usedActions, 3);
+      action = guess && can(guess, only.actions) && !usedActions.slice(-2).includes(guess) && (icon2 || !PAIRS.includes(guess)) ? guess
+        : can('crece', only.actions) && only.actions && !neutral.some((x) => only.actions.includes(x)) && !usedActions.slice(-1).includes('crece') ? 'crece' // the mildest transformation, every other scene
+        : fresh(within(neutral, only.actions), usedActions, 3);
     }
     if (PAIRS.includes(action) && !icon2 && action !== 'protege') action = 'late';
     usedActions.push(action);
 
     // Three shots ready; how many are used depends on how long the phrase lasts.
     const shots = (Array.isArray(sc.shots) ? sc.shots : []).filter((x) => SHOTS[x]).slice(0, 3);
-    if (i === 0 && !shots.length) shots.push('vuelo');
-    while (shots.length < 3) shots.push(fresh(Object.keys(SHOTS).filter((x) => x !== 'vuelo' && !shots.includes(x)), [...usedShots, ...shots], 4));
+    const pool = within(Object.keys(SHOTS), only.shots), want = Math.max(1, Math.min(3, Math.max(pool.length, shots.length)));
+    if (i === 0 && !shots.length && pool.includes('vuelo')) shots.push('vuelo');
+    while (shots.length < want) {
+      const left = pool.filter((x) => !shots.includes(x)), far = left.filter((x) => x !== 'vuelo'); // the fly-in is for the opening
+      if (!left.length) break;
+      shots.push(fresh(far.length ? far : left, [...usedShots, ...shots], 4));
+    }
     usedShots.push(...shots.slice(0, 2));
 
     let cut = CUTS[sc.cut] ? sc.cut : '';
     if (!cut) {
-      if (last) cut = 'forma';
-      else if (sc.kind === 'stat') cut = 'llegada';
-      else if (sc.kind === 'warning') cut = 'corte';
+      const usual = last ? 'forma' : sc.kind === 'stat' ? 'llegada' : sc.kind === 'warning' ? 'corte' : '';
+      if (only.cuts) cut = usual && can(usual, only.cuts) ? usual : fresh(only.cuts, [lastCut], 1);
+      else if (usual) cut = usual;
       else cut = r() < 0.5 && lastCut !== 'barrido' ? 'barrido' : fresh(['zoom', 'arriba', 'giro', 'persiana', 'barrido'], [lastCut], 1);
     }
     lastCut = cut;
@@ -133,7 +143,7 @@ const out3 = (x) => 1 - Math.pow(1 - clamp(x), 3);
 
 // Which shot is filming at this moment. Short phrases get one, long ones up to three, cut on a word.
 export function shotAt(shots, lt, dur, words = 0) {
-  const n = dur < 2.1 ? 1 : dur < 4 ? 2 : 3;
+  const n = Math.min(Math.max(1, shots.length), dur < 2.1 ? 1 : dur < 4 ? 2 : 3);
   const at = [0, ...Array.from({ length: n - 1 }, (_, i) => {
     const f = (i + 1) / n;
     return dur * (words > n ? Math.round(f * words) / words : f);

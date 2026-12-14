@@ -1,4 +1,5 @@
 import './style.css';
+import { registerPlugin } from '@capacitor/core';
 import * as ST from './store.js';
 import * as LLM from './llm.js';
 import * as SC from './scenes.js';
@@ -18,6 +19,7 @@ import { scanQr } from './qr.js';
 import * as EN from './enhance.js';
 import * as EL from './eleven.js';
 import * as SY from './sync.js';
+import * as OP from './options.js';
 import { recordOverVideo } from './recorder.js';
 
 // ── tiny DOM helper ──
@@ -174,13 +176,100 @@ async function authView() {
     offerLink();
   };
   btn.onclick = submit;
-  pass.onkeydown = (e) => e.key === 'Enter' && submit();
+  pass.onkeydown = (e) => { if (e.key === 'Enter') submit(); }; // returning false would cancel every other key
   paint();
   $app.replaceChildren(h('div', { class: 'auth' },
     h('div', { class: 'logo' }, h('span', { class: 'dot big' }), h('h1', {}, 'ReelForge'), h('p', {}, 'Shorts y Reels animados con tu propio servidor de IA')),
     h('div', { class: 'card' }, name, pass, btn, sw),
     users.length ? h('div', { class: 'chips' }, users.map((u) => h('button', { class: 'chip', onclick: () => { name.value = u; mode = 'login'; paint(); pass.focus(); } }, u))) : null,
     h('p', { class: 'fine' }, 'Con tu correo se crea tu servidor personal de IA (dirección y clave propias). Tu contraseña nunca sale del teléfono; tus videos, imágenes y proyectos se guardan cifrados sólo aquí.')));
+}
+
+// ── options of the reel: duration, style, animations and shots ──
+// What was chosen last is remembered for the next reel.
+const lastOptions = () => OP.cleanOptions({ look: S.data.settings.look, ...S.data.settings.create });
+const DEMO = { id: 'muestra', title: 'Muestra', hook: 'Tu cerebro se limpia cuando duermes', script: '', cta: '', voiceDur: 0,
+  board: [{ kind: 'hook', text: 'Tu cerebro se limpia cuando duermes', keyword: 'cerebro', headline: 'Tu cerebro', icon: 'brain', mood: 'asombro', items: [], place: 'estudio', action: 'late', shots: ['dolly'] }] };
+let demoLooks = { theme: '', by: {} };
+// Small frames of every style, drawn once by the real renderer and reused while the app is open.
+function demoStrip(theme, onPick) {
+  if (demoLooks.theme !== theme) demoLooks = { theme, by: {} };
+  const box = h('div', { class: 'looks' }, h('button', { class: 'look', type: 'button', 'data-look': 'auto', onclick: () => onPick('auto') }, h('div', { class: 'lookai' }, '✨'), h('span', {}, 'La IA elige')));
+  const proj = { ...DEMO, times: [{ text: DEMO.hook, start: 0, end: 1.7 }] };
+  let big = null;
+  const jobs = [];
+  for (const [id, L] of Object.entries(LOOKS)) {
+    const cv = h('canvas', { width: 162, height: 288 });
+    box.append(h('button', { class: 'look', type: 'button', 'data-look': id, onclick: () => onPick(id) }, cv, h('span', {}, L.name)));
+    const put = () => cv.getContext('2d').drawImage(demoLooks.by[id], 0, 0);
+    if (demoLooks.by[id]) { put(); continue; }
+    jobs.push(() => {
+      big ||= h('canvas', { width: W / 2, height: H / 2 });
+      const bx = big.getContext('2d');
+      bx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+      drawFrame(bx, proj, 1.3, { look: id, theme, power: 'alta' });
+      const keep = h('canvas', { width: 162, height: 288 });
+      keep.getContext('2d').drawImage(big, 0, 0, 162, 288);
+      demoLooks.by[id] = keep; put();
+    });
+  }
+  const next = () => { if (!jobs.length || demoLooks.theme !== theme) return; jobs.shift()(); requestAnimationFrame(next); };
+  requestAnimationFrame(next);
+  return box;
+}
+
+// `change(o)` receives the new options every time something is touched.
+function optionsPanel(start, change) {
+  let o = OP.cleanOptions(start), custom = !OP.SECONDS.includes(o.seconds), strip = null, stripTheme = '', open = false;
+  const root = h('div', { class: 'opts' });
+  const theme = () => o.theme || cfg().theme;
+  const set = (x) => { o = OP.cleanOptions({ ...o, ...x }); change(o); paint(); };
+  const chip = (label, on, click, extra = {}) => h('button', { class: `chip ${on ? 'on' : ''} ${extra.class || ''}`, type: 'button', 'aria-pressed': on ? 'true' : 'false', style: extra.style, onclick: click }, label);
+  const many = (key, table, all = 'La IA decide') => h('div', { class: 'chips' }, chip(all, !o[key].length, () => set({ [key]: [] })),
+    Object.entries(table).map(([k, v]) => chip(v.name ? `${v.icon} ${v.name}` : v, o[key].includes(k), () => set({ [key]: o[key].includes(k) ? o[key].filter((x) => x !== k) : [...o[key], k] }))));
+  function paint() {
+    const b = OP.budget(o);
+    if (!strip || stripTheme !== theme()) { stripTheme = theme(); const at = strip?.scrollLeft || 0; strip = demoStrip(stripTheme, (look) => set({ look })); requestAnimationFrame(() => { strip.scrollLeft = at; }); }
+    const at = strip.scrollLeft;
+    strip.querySelectorAll('.look').forEach((x) => { const on = x.dataset.look === o.look; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    const secs = custom ? h('input', { class: 'secs', type: 'number', inputmode: 'numeric', min: OP.MIN_SECONDS, max: OP.MAX_SECONDS, value: o.seconds, 'aria-label': 'Duración en segundos', onchange: (e) => set({ seconds: e.target.value }) }) : null;
+    const kids = [
+      h('label', {}, 'Duración'),
+      h('div', { class: 'chips' }, OP.SECONDS.map((s) => chip(`${s} s`, !custom && o.seconds === s, () => { custom = false; set({ seconds: s }); })),
+        chip('Otra', custom, () => { custom = true; paint(); root.querySelector('.secs')?.select(); })),
+      secs ? h('div', { class: 'secsrow' }, secs, h('span', { class: 'fine' }, `segundos, de ${OP.MIN_SECONDS} a ${OP.MAX_SECONDS}`)) : null,
+      h('label', {}, 'Ritmo'),
+      h('div', { class: 'chips' }, Object.entries(OP.PACES).map(([k, v]) => chip(v.name, o.pace === k, () => set({ pace: k })))),
+      h('p', { class: 'fine' }, `${OP.PACES[o.pace].hint}: unas ${b.words} palabras en ${b.body + 2} escenas.`),
+      h('label', {}, `Estilo visual · ${o.look === 'auto' ? 'la IA elige el que va mejor con tu tema' : LOOKS[o.look].name}`), strip,
+      o.look === 'auto' || LOOKS[o.look].p ? null : [h('label', {}, 'Color'), h('div', { class: 'chips' }, Object.entries(THEMES).map(([id, th]) => chip(th.name, theme() === id, () => set({ theme: id }), { class: 'theme', style: `--c:${th.accent}` })))],
+      h('label', {}, 'Tipos de animación · elige una o varias'), many('anims', OP.ANIMS),
+      h('details', { open, ontoggle: (e) => { open = e.target.open; } }, h('summary', {}, `Tomas, lugares y cortes · ${o.motion === 'simple' ? 'sin cámara' : [o.shots, o.places, o.cuts].some((x) => x.length) ? 'a tu gusto' : 'la IA decide'}`),
+        h('div', { class: 'chips' }, chip('🎥 Cine: cámara en movimiento', o.motion === 'cine', () => set({ motion: 'cine' })), chip('Simple: dibujos planos', o.motion === 'simple', () => set({ motion: 'simple' }))),
+        o.motion === 'simple' ? null : [h('label', {}, 'Tomas de cámara'), many('shots', SHOTS), h('label', {}, 'Lugares'), many('places', PLACES), h('label', {}, 'Cortes entre escenas'), many('cuts', CUTS)])];
+    root.replaceChildren(...kids.flat().filter(Boolean));
+    strip.scrollLeft = at;
+  }
+  paint();
+  requestAnimationFrame(() => strip.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
+  return root;
+}
+
+// Style, colour and camera are seen at once; the rest is used the next time the AI writes or plans.
+function applyOptions(p, o) {
+  const before = p.opts && OP.cleanOptions(p.opts);
+  p.opts = o;
+  if (o.look !== 'auto' && o.look !== before?.look) p.look = o.look;
+  if (o.theme) p.theme = o.theme;
+  if (o.motion === 'simple') p.motion = 'simple'; else delete p.motion;
+}
+const optionsOf = (p) => OP.cleanOptions(p.opts || { ...lastOptions(), look: lookOf(p), theme: themeOf(p), motion: p.motion, seconds: Math.round(SC.scriptSeconds(p)) });
+function projectOptions(p, hint) {
+  const title = h('summary', {}), say = () => { title.textContent = `Opciones del video · ${OP.summary(optionsOf(p))}`; };
+  let touched = false;
+  say();
+  return h('details', { class: 'card popts', ontoggle: (e) => { if (e.target === e.currentTarget && !e.target.open && touched) route(); } }, title, h('p', { class: 'fine' }, hint),
+    optionsPanel(optionsOf(p), (o) => { touched = true; applyOptions(p, o); say(); save(); document.querySelectorAll('canvas.pv').forEach((x) => x.redraw?.()); }));
 }
 
 // ── create ──
@@ -199,12 +288,18 @@ function createView() {
     det.open = true; toast(`Fuente cargada: ${f.name}`);
   } }, '📄 Abrir archivo del teléfono');
   const det = h('details', { open: !!pre?.source }, h('summary', {}, 'Fuente o notas'), source, fileBtn);
+  let options = lastOptions();
+  const panel = optionsPanel(options, (o) => { options = o; S.data.settings.create = o; save(); });
+  const create = async (c, log) => {
+    const text = { topic: topic.value.trim(), source: source.value.trim() };
+    const p = await SC.writeScript(c, text.topic, { source: text.source, options, log });
+    return { id: uid(), created: Date.now(), ...text, ...p, ...(options.theme && { theme: options.theme }), ...(options.motion === 'simple' && { motion: 'simple' }), board: null, hooks: [], publish: null, voiceDur: 0 };
+  };
   const go1 = async () => {
     if (!topic.value.trim()) return toast('Escribe el tema del video.');
     const c = cfg();
-    const p = await busy('Escribiendo el guion…', (log) => SC.writeScript(c, topic.value.trim(), { source: source.value.trim(), log }));
-    if (!p) return;
-    const proj = { id: uid(), created: Date.now(), topic: topic.value.trim(), source: source.value.trim(), ...p, board: null, hooks: [], publish: null, voiceDur: 0 };
+    const proj = await busy('Escribiendo el guion…', (log) => create(c, log));
+    if (!proj) return;
     S.data.projects.unshift(proj);
     await save();
     go(`#/p/${proj.id}/guion`);
@@ -213,8 +308,7 @@ function createView() {
     if (!topic.value.trim()) return toast('Escribe el tema del video.');
     const c = cfg();
     const id = await busy('Creando el reel completo…', async (log) => {
-      const p = await SC.writeScript(c, topic.value.trim(), { source: source.value.trim(), log });
-      const proj = { id: uid(), created: Date.now(), topic: topic.value.trim(), source: source.value.trim(), ...p, hooks: [], publish: null, voiceDur: 0 };
+      const proj = await create(c, log);
       log('Guion listo. Planeando escenas…');
       proj.board = await SC.planScenes(c, proj, { log });
       if (isOn(c, 'publicar-redes')) { log('Escribiendo los textos para redes…'); proj.publish = await SC.publishTexts(c, proj, { log }).catch(() => null); }
@@ -227,7 +321,8 @@ function createView() {
   const recent = S.data.projects.slice(0, 3);
   return h('section', {},
     h('h2', {}, 'Nuevo reel'),
-    h('div', { class: 'card' }, h('label', {}, 'Tema'), topic, det,
+    h('div', { class: 'card' }, h('label', {}, 'Tema'), topic, det),
+    h('div', { class: 'card' }, h('h3', {}, 'Cómo será tu video'), panel,
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: go1 }, 'Escribir guion'), h('button', { class: 'ghost', onclick: auto }, '⚡ Todo automático'))),
     !cfg().baseUrl ? h('div', { class: 'note warn' }, 'Primero conecta tu motor de IA en ', h('a', { href: '#/ajustes' }, 'Ajustes › Conectar motor'), '.') : null,
     recent.length ? h('div', {}, h('h3', {}, 'Recientes'), recent.map(projectCard), h('button', { class: 'link', onclick: () => go('#/produccion') }, 'Ver toda la producción ›')) : null);
@@ -322,7 +417,9 @@ function scriptTab(p) {
   for (const el of [title, hook, script, cta]) el.onchange = keep;
   const hooksBox = h('div', { class: 'hooks' }, (p.hooks || []).map((x) => hookOption(p, x, hook)));
   const c = cfg();
+  const secs = SC.videoLength(SC.phraseTimes(p, p.voiceDur)), want = p.opts ? OP.cleanOptions(p.opts).seconds : 0, off = want && !p.voiceDur && OP.offBy(secs, want);
   return h('div', {},
+    projectOptions(p, 'El estilo y el color cambian al momento. Para la duración, el ritmo y las animaciones toca «Otro guion» y vuelve a planear las escenas.'),
     h('div', { class: 'card' }, field('Título', title), field('Gancho (frase 1)', hook),
       isOn(c, 'variaciones-hook') ? h('button', { class: 'ghost small', onclick: async () => {
         await keep();
@@ -333,10 +430,17 @@ function scriptTab(p) {
       } }, '🧪 Variaciones A/B del gancho') : null,
       hooksBox,
       field('Guion (una frase por línea)', script), field('Cierre (pregunta o invitación)', cta),
-      h('p', { class: 'fine' }, `${SC.phrases(p).length} frases · ~${Math.round(SC.videoLength(SC.phraseTimes(p, p.voiceDur)))} s`)),
+      h('p', { class: 'fine' }, `${SC.phrases(p).length} frases · ~${Math.round(secs)} s${want && !p.voiceDur ? ` · pediste ${want} s` : ''}`),
+      off ? h('button', { class: 'ghost small', onclick: async () => {
+        await keep();
+        const np = await busy('Ajustando la duración…', (log) => SC.fitLength(cfg(), { title: p.title, hook: p.hook, script: p.script, cta: p.cta }, OP.cleanOptions(p.opts), { source: p.source, log }));
+        if (!np) return;
+        if (np.script === p.script) { toast('La IA no logró acercarse más. Edita el guion a mano.', 'err'); return; }
+        Object.assign(p, np); syncBoard(p); await save(); route();
+      } }, `⏱ Ajustar a ${want} s`) : null),
     h('div', { class: 'row' },
       h('button', { class: 'ghost', onclick: async () => {
-        const np = await busy('Reescribiendo el guion…', (log) => SC.writeScript(cfg(), p.topic, { source: p.source, log }));
+        const np = await busy('Reescribiendo el guion…', (log) => SC.writeScript(cfg(), p.topic, { source: p.source, options: optionsOf(p), log }));
         if (!np) return;
         Object.assign(p, np); syncBoard(p); await save(); route();
       } }, '↻ Otro guion'),
@@ -362,14 +466,14 @@ function scenesTab(p) {
       h('button', { class: 'primary big', onclick: plan }, `🎬 Planear escenas · potencia ${LLM.POWERS[cfg().power]?.label}`));
   }
   const kinds = ['hook', 'stat', 'icon', 'compare', 'list', 'process', 'warning', 'cta'];
-  const cine = p.motion !== 'simple', dirs = direct(p.board, p.id, p.take);
+  const cine = p.motion !== 'simple', dirs = direct(p.board, p.id, p.take, OP.limitsOf(p.opts));
   // Changing one thing by hand fixes the whole direction first, so the other scenes stay as they were.
   const redirect = async (i, change) => {
     p.board.forEach((s, j) => { const { place, action, icon2, shots, cut } = dirs[j]; Object.assign(s, { place, action, shots: [...shots], cut }, icon2 ? { icon2 } : {}); });
     Object.assign(p.board[i], change);
     await save(); route();
   };
-  const setMotion = async (m) => { if (m === 'simple') p.motion = m; else delete p.motion; await save(); route(); };
+  const setMotion = async (m) => { if (m === 'simple') p.motion = m; else delete p.motion; if (p.opts) p.opts.motion = m; await save(); route(); };
   const pick = (label, opts, value, fn) => h('label', { class: 'dsel' }, h('span', {}, label), h('select', { onchange: (e) => fn(e.target.value) }, Object.entries(opts).map(([k, v]) => h('option', { value: k, selected: k === value }, v))));
   const direction = (s, i) => {
     if (!cine) return null;
@@ -379,7 +483,7 @@ function scenesTab(p) {
         s.kind === 'compare' ? null : pick('Lugar', PLACES, d.place, (place) => redirect(i, { place })),
         acts ? pick('Acción', ACTIONS, d.action, (action) => redirect(i, { action, ...(PAIRS.includes(action) && !d.icon2 && { icon2: ICON_NAMES.find((n) => n === 'virus' && n !== s.icon) || 'cell' }) })) : null,
         acts && PAIRS.includes(d.action) ? pick('Segundo personaje', Object.fromEntries(ICON_NAMES.map((n) => [n, n])), d.icon2, (icon2) => redirect(i, { icon2 })) : null,
-        films ? [0, 1, 2].map((n) => pick(`Toma ${n + 1}`, SHOTS, d.shots[n], (v) => redirect(i, { shots: d.shots.map((x, j) => (j === n ? v : x === v ? d.shots[n] : x)) }))) : null,
+        films ? d.shots.map((_, n) => pick(`Toma ${n + 1}`, SHOTS, d.shots[n], (v) => redirect(i, { shots: [...new Set([0, 1, 2].map((j) => (j === n ? v : d.shots[j] === v ? d.shots[n] : d.shots[j])).filter(Boolean))] }))) : null,
         i ? pick('Entra con', CUTS, d.cut, (cut) => redirect(i, { cut })) : null),
       films ? h('p', { class: 'fine' }, 'Las frases cortas usan una sola toma; las largas, dos o tres.') : null);
   };
@@ -394,6 +498,7 @@ function scenesTab(p) {
         p.board.forEach((s) => { delete s.place; delete s.action; delete s.shots; delete s.cut; });
         await save(); route();
       } }, '🎲 Otra dirección') : null),
+    projectOptions(p, 'El estilo y el color cambian al momento. Para aplicar las animaciones, los lugares, las tomas y los cortes toca «Replanear» (usa la IA) u «Otra dirección» (sin IA).'),
     h('div', { class: 'scenes' }, p.board.map((s, i) => {
       const head = h('input', { value: s.headline, onchange: async (e) => { s.headline = e.target.value; await save(); } });
       const icon = h('select', { onchange: async (e) => { s.icon = e.target.value; await save(); } }, ICON_NAMES.map((n) => h('option', { value: n, selected: n === s.icon }, n)));
@@ -435,6 +540,7 @@ const loadImages = (p) => Promise.all((p.board || []).map(async (sc) => {
 
 // ── animation style ──
 const lookOf = (p) => p.look || S.data.settings.look || 'limpio';
+const themeOf = (p) => p.theme || cfg().theme;
 // Every card shows a frame of this same reel in that style, drawn by the real renderer.
 function lookPicker(p) {
   const c = cfg();
@@ -447,8 +553,8 @@ function lookPicker(p) {
   const jobs = [];
   for (const [id, L] of Object.entries(LOOKS)) {
     const cv = h('canvas', { width: 162, height: 288 });
-    box.append(h('button', { class: `look ${lookOf(p) === id ? 'on' : ''}`, onclick: async () => { p.look = id; S.data.settings.look = id; await save(); route(); } }, cv, h('span', {}, L.name)));
-    jobs.push(() => { drawFrame(bx, proj, at, { look: id, theme: c.theme, power: c.power, closer: c.closer, handle: c.handle }); cv.getContext('2d').drawImage(big, 0, 0, 162, 288); });
+    box.append(h('button', { class: `look ${lookOf(p) === id ? 'on' : ''}`, onclick: async () => { p.look = id; if (p.opts) p.opts.look = id; S.data.settings.look = id; await save(); route(); } }, cv, h('span', {}, L.name)));
+    jobs.push(() => { drawFrame(bx, proj, at, { look: id, theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle }); cv.getContext('2d').drawImage(big, 0, 0, 162, 288); });
   }
   // One per frame, so the tab opens at once on slow phones.
   const next = () => { if (!jobs.length) { box.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); return; } jobs.shift()(); requestAnimationFrame(next); };
@@ -466,7 +572,8 @@ function preview(p, { compact = false, from = 0.6 } = {}) {
   const total = SC.videoLength(proj.times);
   const bar = h('input', { type: 'range', min: 0, max: total, step: 0.01, value: from });
   let t = from, playing = false, raf = 0, last = 0, audio = null, audioUrl = null, images = [];
-  const draw = () => drawFrame(ctx, proj, t, { look: lookOf(p), theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, images });
+  const draw = () => drawFrame(ctx, proj, t, { look: lookOf(p), theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle, images });
+  canvas.redraw = () => { proj.opts = p.opts; proj.motion = p.motion; draw(); };
   if (p.board?.some((sc) => sc.img)) loadImages(p).then((x) => { images = x; draw(); });
   const loop = (now) => {
     if (!playing) return;
@@ -561,7 +668,7 @@ function recordCard(p, c) {
   const start = async () => {
     const take = await recordOverVideo({
       times: SC.phraseTimes(p, 0, { pace: mode === 'follow' ? pace : 2.7 }), mode, images: await loadImages(p),
-      draw: (ctx, times, t, images) => drawFrame(ctx, { ...p, times }, t, { look: lookOf(p), theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, images }),
+      draw: (ctx, times, t, images) => drawFrame(ctx, { ...p, times }, t, { look: lookOf(p), theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle, images }),
     }).catch((e) => { toast(e.message, 'err'); return null; });
     if (!take) return;
     const ok = await busy('Ajustando las animaciones a tu voz…', async () => { await finishTake(p, take.blob, take.marks); return true; });
@@ -881,7 +988,7 @@ function videoTab(p) {
   const c = cfg();
   const music = h('input', { type: 'range', min: 0, max: 0.4, step: 0.02, value: p.music ?? 0.16, onchange: async (e) => { p.music = Number(e.target.value); await save(); } });
   const themes = h('div', { class: 'chips' }, Object.entries(THEMES).map(([id, th]) =>
-    h('button', { class: `chip theme ${c.theme === id ? 'on' : ''}`, style: `--c:${th.accent}`, onclick: async () => { S.data.settings.theme = id; await save(); route(); } }, th.name)));
+    h('button', { class: `chip theme ${themeOf(p) === id ? 'on' : ''}`, style: `--c:${th.accent}`, onclick: async () => { S.data.settings.theme = p.theme = id; if (p.opts) p.opts.theme = id; await save(); route(); } }, th.name)));
   const bar = h('div', { class: 'progress' }, h('i'));
   const exportIt = async (share) => {
     const blob = await busy('Exportando MP4…', async (log) => {
@@ -889,7 +996,7 @@ function videoTab(p) {
       const voiceBuffer = blobV ? await EN.decode(blobV) : null;
       const proj = { ...p, times: SC.phraseTimes(p, p.voiceDur) };
       const images = await loadImages(p);
-      return exportMp4(proj, { look: lookOf(p), theme: c.theme, power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, images }, {
+      return exportMp4(proj, { look: lookOf(p), theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, images }, {
         voiceBuffer, onProgress: (x) => { log(`${Math.round(x * 100)} %`); bar.firstChild.style.width = `${x * 100}%`; },
       });
     });
@@ -1142,7 +1249,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.6 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.7 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.
@@ -1209,7 +1316,71 @@ const providerSteps = () => h('ol', { class: 'steps' }, PROVIDER_STEPS.map(([n, 
 
 // 📱 FreeLLMAPI inside the phone, with Termux. The command lives in public/termux.sh.
 const TERMUX_CMD = 'curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash';
+const BUTTONS_CMD = `${TERMUX_CMD} -s -- --botones`;
 const command = (cmd) => h('div', { class: 'cmd' }, h('pre', {}, cmd), copy(cmd));
+const PHONE_INTRO = 'Instala tu propio FreeLLMAPI dentro del teléfono. Las claves se guardan cifradas aquí, sin PC y sin cuenta. Necesitas Android 7 o más nuevo y unos 500 MB libres.';
+const TERMUX_PAGE = 'https://f-droid.org/packages/com.termux/';
+const manualSteps = (cmd) => h('ol', { class: 'steps' },
+  h('li', {}, h('b', {}, 'Instala Termux'), ' desde F-Droid (la de Google Play está limitada). ', ext(TERMUX_PAGE, 'Descargar Termux')),
+  h('li', {}, h('b', {}, 'Abre Termux y pega este comando'), ' (mantén pulsada la pantalla › Paste) y pulsa Enter:', command(cmd)),
+  h('li', {}, h('b', {}, 'Agrega tus claves'), ' en el menú que aparece (si Android pregunta si Termux puede seguir en segundo plano, acepta): Gemini o Groq son gratis. También puedes usar tu propia IA (Ollama, LM Studio…).'),
+  h('li', {}, h('b', {}, 'Conecta: '), native() ? 'al terminar, Termux abre esta app y pregunta si quieres usarlo. Acepta y listo.' : 'copia aquí la clave que muestra Termux al terminar.'));
+
+// In the Android app: buttons that install and open the server. They look again every time the person comes back.
+const Termux = registerPlugin('Termux');
+function termuxCard() {
+  const box = h('div', { class: 'card' });
+  const ready = () => !!S.data.settings.termuxReady; // Termux already obeyed a button once
+  let seen = '';
+  const paste = (why) => {
+    box.querySelector('.paste')?.remove();
+    const hand = box.querySelector('.byhand');
+    hand.hidden = true; // the same steps, already on screen
+    hand.before(h('div', { class: 'note paste' }, h('p', {}, why),
+      h('ol', { class: 'steps' }, h('li', {}, 'Toca el botón: copia el comando y abre Termux.'), h('li', {}, 'En Termux mantén pulsada la pantalla, toca «Paste» y pulsa Enter.'), h('li', {}, 'Sigue el menú. Al terminar, Termux vuelve a esta app.')),
+      h('button', { class: 'primary big', onclick: async () => {
+        try { await navigator.clipboard.writeText(BUTTONS_CMD); } catch { return toast('No se pudo copiar. Mantén pulsado el comando para copiarlo.', 'err'); }
+        toast('Comando copiado');
+        await Termux.open().catch((e) => toast(e.message, 'err'));
+      } }, '📋 Copiar comando y abrir Termux'),
+      h('p', { class: 'fine' }, 'El comando instala el servidor y activa en Termux el ajuste «allow-external-apps», para que estos botones funcionen después. Sólo lo pueden usar las apps a las que des permiso.'), command(BUTTONS_CMD)));
+    box.querySelector('.paste').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+  const run = async (action) => {
+    try {
+      await Termux.run({ action });
+      if (!ready()) { S.data.settings.termuxReady = true; await save(); seen = ''; }
+    } catch (e) {
+      if (e.code === 'missing') { seen = ''; look(); return; }
+      S.data.settings.termuxReady = false;
+      paste(e.code === 'external' ? 'La primera vez, Termux pide que pegues tú el comando. Después, los botones lo hacen solos.'
+        : e.code === 'permission' ? 'Sin ese permiso el botón no puede escribir en Termux. Puedes pegar el comando tú.'
+          : 'Termux no aceptó el botón. Si lo acabas de instalar, ábrelo una vez. También puedes pegar el comando tú.');
+    }
+  };
+  const look = async () => {
+    const t = await Termux.status().catch(() => ({ installed: false }));
+    const now = `${t.installed}${t.play}${ready()}${!!cfg().phone}`;
+    if (now === seen) return;
+    seen = now;
+    const b = (label, action, cls = 'ghost') => h('button', { class: cls, onclick: () => run(action) }, label);
+    const has = ready() || cfg().phone;
+    box.replaceChildren(h('p', {}, PHONE_INTRO), ...(!t.installed ? [
+      h('p', { class: 'tstate' }, '① Falta Termux, la app donde corre el servidor.'),
+      h('a', { class: 'primary btnlink', href: TERMUX_PAGE, target: '_blank', rel: 'noopener' }, '⬇ Descargar Termux'),
+      h('p', { class: 'fine' }, 'Se abre su página en F-Droid: baja hasta «Download APK», ábrelo al terminar y toca «Instalar». Si Android lo pregunta, permite instalar desde tu navegador. Luego vuelve aquí: el siguiente botón aparece solo.')]
+      : [h('p', { class: 'tstate ok' }, '✔ Termux está instalado.'),
+        t.play ? h('div', { class: 'note warn' }, 'Tienes la versión de Google Play, que está limitada y puede fallar. Si no funciona, desinstálala y usa la de F-Droid. ', ext(TERMUX_PAGE, 'Abrir F-Droid')) : null,
+        has ? b('▶ Abrir FreeLLMAPI', 'abrir', 'primary big') : b('▶ Instalar FreeLLMAPI', 'instalar', 'primary big'),
+        h('p', { class: 'fine' }, has ? 'Lo enciende, comprueba que responde y lo conecta con esta app. Si no está instalado, lo instala.' : 'Lanza el script en Termux: instala el servidor, te pide tus claves y lo conecta con esta app. Android te preguntará si ReelForge puede ejecutar comandos en Termux: toca «Permitir».'),
+        has ? h('div', { class: 'row wrap' }, b('🔑 Claves', 'claves'), b('🖥 Panel', 'panel'), b('⬆ Actualizar', 'actualizar'), b('⏹ Apagar', 'apagar')) : null]).filter(Boolean),
+      h('details', { class: 'byhand' }, h('summary', {}, '¿No funciona el botón? Hazlo a mano'), manualSteps(BUTTONS_CMD)));
+  };
+  const again = () => { if (!box.isConnected) document.removeEventListener('visibilitychange', again); else if (!document.hidden) look(); };
+  document.addEventListener('visibilitychange', again);
+  look();
+  return box;
+}
 function phoneView() {
   const c = cfg();
   const key = h('input', { type: 'password', placeholder: 'freellmapi-…', autocomplete: 'off', value: c.phone ? c.apiKey : '' });
@@ -1224,14 +1395,9 @@ function phoneView() {
     if (r) { toast('✔ Conectado al servidor de este teléfono'); route(); }
   };
   return h('section', {}, h('div', { class: 'ptitle' }, back(), h('h2', {}, 'Servidor en este teléfono')),
-    c.phone ? h('div', { class: 'card' }, h('p', { class: 'ok' }, '✔ Es tu motor actual.'), h('p', { class: 'fine' }, `Dirección ${new URL(c.baseUrl).host} · clave ${mask(c.apiKey)}. Si no responde, abre Termux y escribe: reelforge iniciar`),
+    c.phone ? h('div', { class: 'card' }, h('p', { class: 'ok' }, '✔ Es tu motor actual.'), h('p', { class: 'fine' }, `Dirección ${new URL(c.baseUrl).host} · clave ${mask(c.apiKey)}. Si no responde, ${native() ? 'toca «Abrir FreeLLMAPI»' : 'abre Termux y escribe: reelforge iniciar'}.`),
       h('button', { class: 'ghost small', onclick: () => testNow(out) }, 'Probar'), out) : null,
-    h('div', { class: 'card' }, h('p', {}, 'Instala tu propio FreeLLMAPI dentro del teléfono. Las claves se guardan cifradas aquí, sin PC y sin cuenta. Necesitas Android 7 o más nuevo y unos 500 MB libres.'),
-      h('ol', { class: 'steps' },
-        h('li', {}, h('b', {}, 'Instala Termux'), ' desde F-Droid (la de Google Play está limitada). ', ext('https://f-droid.org/packages/com.termux/', 'Descargar Termux')),
-        h('li', {}, h('b', {}, 'Abre Termux y pega este comando'), ' (mantén pulsada la pantalla › Paste) y pulsa Enter:', command(TERMUX_CMD)),
-        h('li', {}, h('b', {}, 'Agrega tus claves'), ' en el menú que aparece (si Android pregunta si Termux puede seguir en segundo plano, acepta): Gemini o Groq son gratis. También puedes usar tu propia IA (Ollama, LM Studio…).'),
-        h('li', {}, h('b', {}, 'Conecta: '), native() ? 'al terminar, Termux abre esta app y pregunta si quieres usarlo. Acepta y listo.' : 'copia aquí la clave que muestra Termux al terminar.'))),
+    native() ? termuxCard() : h('div', { class: 'card' }, h('p', {}, PHONE_INTRO), manualSteps(TERMUX_CMD)),
     h('div', { class: 'card' }, h('h3', {}, native() ? 'O conéctalo a mano' : 'Conectar'),
       h('p', { class: 'fine' }, 'En Termux escribe «reelforge conectar» para ver la dirección y la clave.'),
       field('Dirección', address), field('Clave', key), h('button', { class: 'primary', onclick: doIt }, 'Conectar')),

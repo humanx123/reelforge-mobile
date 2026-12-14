@@ -6,11 +6,15 @@ Es la versión móvil de [ReelForge](https://github.com/humanx123/reelforge).
 **[Descargar el APK y ver la guía paso a paso, con capturas](https://humanx123.github.io/reelforge-mobile/descargar/)** · [Versión web](https://humanx123.github.io/reelforge-mobile/)
 
 ## Tu propio servidor de IA en el teléfono (Termux)
-Instala [Termux desde F-Droid](https://f-droid.org/packages/com.termux/) (Android 7 o más nuevo, unos 500 MB libres), pega este comando y pulsa Enter:
+**Desde el APK:** abre **Ajustes › Servidor en este teléfono (Termux)**. Si falta Termux, el botón te lleva a descargarlo; después, **▶ Instalar FreeLLMAPI** lanza el script. Sólo la primera vez Termux pide que pegues tú el comando (la app lo copia y abre Termux). Desde entonces funcionan los botones **Abrir**, **Claves**, **Panel**, **Actualizar** y **Apagar**.
+
+**A mano:** instala [Termux desde F-Droid](https://f-droid.org/packages/com.termux/) (Android 7 o más nuevo, unos 500 MB libres), pega este comando y pulsa Enter:
 
 ```bash
 curl -fsSL https://humanx123.github.io/reelforge-mobile/termux.sh | bash
 ```
+
+Para activar también los botones de la app, termina el comando con `| bash -s -- --botones`: pone `allow-external-apps = true` en Termux, y Android sigue pidiendo tu permiso para cada app.
 
 Instala [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) dentro del teléfono, crea su clave, te deja agregar las tuyas (Gemini, Groq, Cerebras, Mistral, OpenRouter, NVIDIA) **o tu propia IA** (Ollama, LM Studio o cualquier servidor compatible con OpenAI) y conecta la app con un toque. El servidor sólo escucha en `127.0.0.1` (salvo que actives `reelforge red`), guarda las claves cifradas y no activa servicios de terceros por su cuenta.
 
@@ -28,6 +32,7 @@ En **Ajustes › Claude o ChatGPT** pega tu clave API de Anthropic u OpenAI y to
 
 ## Qué hace
 1. **Guion**: a partir de un tema, y opcionalmente una fuente o tus notas.
+   - En **Crear** eliges antes la **duración** (15 a 90 s u otra), el **ritmo**, el **estilo visual**, los **tipos de animación** y las **tomas, lugares y cortes**. El guion y las escenas se escriben para eso; lo que no elijas lo decide la IA.
    - Con **variaciones A/B del gancho**, para elegir el más fuerte o probarlos como trial reels.
 2. **Escenas**: la IA planea una escena por frase.
    - La app las dibuja con ilustraciones que se trazan solas, contadores, comparaciones con barras, listas, procesos, avisos y un botón final con tu cuenta.

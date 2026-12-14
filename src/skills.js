@@ -6,7 +6,7 @@ export const SKILLS = [
   {
     id: 'guion-viral', stage: 'guion', name: 'Guion viral', icon: '✍️',
     summary: 'Estructura de un Short que se ve completo: gancho, una sola idea, ritmo y cierre.',
-    rules: `- Una sola idea por video. Duración hablada de 25 a 45 segundos (de 70 a 110 palabras en total).
+    rules: `- Una sola idea por video, sin pasarse de la duración pedida.
 - Frases cortas: máximo 14 palabras cada una, una idea por frase y sin subordinadas largas.
 - Orden: gancho → contexto mínimo → dato central → consecuencia o giro → cierre.
 - Lenguaje hablado, cercano y concreto. Nada de «en este video» ni «hoy te voy a contar».

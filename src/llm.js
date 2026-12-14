@@ -139,7 +139,7 @@ export async function connect(input, apiKey) {
     if (Array.isArray(j?.data)) return { baseUrl, models: j.data.length };
   }
   if (await lanDenied(list[0])) throw new Error('El navegador tiene bloqueado el acceso a tu red local. Toca el icono junto a la dirección de la página › Configuración del sitio › Acceso a la red local › Permitir, y recarga.');
-  if (space(new URL(list[0]).hostname) === 'loopback') throw new Error('No hay un servidor encendido en este aparato. En el teléfono abre Termux y escribe: reelforge iniciar. En la PC abre ReelForge y enciende FreeLLMAPI.');
+  if (space(new URL(list[0]).hostname) === 'loopback') throw new Error('No hay un servidor encendido en este aparato. En el teléfono toca Ajustes › Servidor en este teléfono › Abrir FreeLLMAPI, o escribe en Termux: reelforge iniciar. En la PC abre ReelForge y enciende FreeLLMAPI.');
   throw new Error('No hay respuesta en esa dirección. En la PC abre ReelForge › Configuración › IA generativa › «📱 Conectar celular» y déjalo encendido; los dos aparatos deben estar en la misma Wi-Fi.');
 }
 
