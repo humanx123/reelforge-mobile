@@ -43,6 +43,17 @@ Instala [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) dentro del tel
 
 La API de Anthropic se paga por uso. El menú recomienda el Sonnet más nuevo, que cuesta menos que Opus. Los precios y cupos gratis de cada servicio cambian: revísalos en su página.
 
+### Agente Claude · Opus
+
+Al encender el servidor, `reelforge` hace que el nombre «claude-opus» lo atienda **fusion**: hasta tres modelos tuyos responden y un juez escribe el texto final. Como juez elige tu Claude si agregaste su clave; si no, el modelo más fuerte que tengas.
+
+- **No es el Opus de Anthropic**, salvo que agregues tu propia clave de Claude. Es el equivalente con los modelos que tengas.
+- Cada respuesta hace unas cuatro peticiones en vez de una, y tarda más.
+- `reelforge agente` muestra cómo está. `reelforge agente no` lo apaga y `reelforge agente si` lo enciende.
+- Si cambias la fusión o el modelo de Opus en el panel, se respeta tu cambio.
+- Otros programas pueden usarlo con el modelo `claude-opus-4-5`, en la API de OpenAI o en la de Anthropic.
+- ¿Ya tenías el servidor? Escribe `reelforge actualizar`.
+
 El código está en [`termux/`](termux) y [`public/termux.sh`](public/termux.sh).
 
 ## Claude o ChatGPT, directo
@@ -88,6 +99,8 @@ Elige entre cinco temas de color y tres niveles de potencia:
 - **Máxima**: dos revisiones y más variantes del gancho.
 
 **⚡ Máxima potencia** elige solo los modelos más fuertes que tenga tu servidor.
+
+**✳ Agente Claude · Opus (fusion)** viene activado cuando el motor es FreeLLMAPI. Para el guion y el plan de escenas, varios modelos responden a la vez y un juez une lo mejor. Los dibujos, las correcciones y los reintentos usan un solo modelo fuerte. Si fusion falla, ReelForge sigue con el modelo más fuerte. Se apaga en Ajustes y no se usa con la potencia «Rápida».
 
 ## Skills profesionales integradas
 Cada una se puede activar o desactivar en la pestaña **Skills**:

@@ -1403,6 +1403,11 @@ function settingsView() {
   const powers = h('div', { class: 'seg' }, Object.entries(LLM.POWERS).map(([id, x]) =>
     h('button', { class: id === power ? 'on' : '', onclick: (e) => { power = id; powers.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); S.data.settings = { ...S.data.settings, power }; save().then(() => toast(`Potencia ${x.label}`)); } }, x.label)));
   const out = h('p', { class: 'muted' });
+  const agentSays = h('p', { class: 'fine' });
+  const agent = !c.baseUrl || direct ? null : h('div', {},
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: c.fusion !== false, onchange: (e) => { const on = e.target.checked; S.data.settings = { ...S.data.settings, fusion: on }; save().then(() => toast(on ? 'Agente Opus activado' : 'Agente Opus apagado')); } }), '✳ Agente Claude · Opus (fusion)'),
+    h('p', { class: 'fine' }, 'Varios modelos de tu servidor escriben a la vez y un juez une lo mejor. Es el equivalente de FreeLLMAPI: el Opus de Anthropic sólo interviene si agregas tu clave de Claude. Tarda más y gasta más peticiones. Con «Rápida» no se usa.'), agentSays);
+  if (agent) LLM.hasFusion(c).then((ok) => { agentSays.textContent = ok ? '✔ Tu servidor puede usarlo.' : 'Tu servidor no responde, no tiene claves o no incluye fusion. ReelForge usa el modelo más fuerte que encuentre.'; agentSays.className = ok ? 'ok' : 'fine'; }).catch(() => {});
   const store = async () => {
     S.data.settings = { ...S.data.settings, handle: handle.value.trim(), closer: closer.value.trim() || LLM.DEFAULT_SETTINGS.closer, niche: niche.value.trim() || LLM.DEFAULT_SETTINGS.niche, lang: lang.value, daily: daily.value };
     await save();
@@ -1424,7 +1429,7 @@ function settingsView() {
           S.data.settings = { ...S.data.settings, model: m, power: 'maxima', timeout: 300 };
           await save(); toast('⚡ Máxima potencia activada'); route();
         } }, '⚡ Máxima potencia')) : null,
-      out, field('Potencia', powers)),
+      out, field('Potencia', powers), agent),
     h('div', { class: 'card' }, h('h3', {}, 'Voz'), opt('#/ajustes/voz', '🗣', 'Voz con ElevenLabs', c.eleven?.key ? `Conectado${c.eleven.voiceName ? ` · ${c.eleven.voiceName}` : ''}` : 'Con tu clave: la IA lee el guion o mejora tu voz.', !!c.eleven?.key)),
     h('div', { class: 'card' }, h('h3', {}, 'Canal'), field('Tu cuenta', handle), field('Texto del botón final', closer), field('Nicho', niche), field('Idioma', lang)),
     h('div', { class: 'card' }, h('h3', {}, 'Notificaciones'), field('Aviso diario para publicar (opcional)', daily),
@@ -1437,7 +1442,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.8 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.9 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.
@@ -1529,7 +1534,10 @@ const moreKeys = (where) => [
     h('li', {}, h('b', {}, 'Gratis: '), 'Gemini primero; después Groq y NVIDIA. Con dos o tres, si una llega a su límite sigue otra.'),
     h('li', {}, h('b', {}, 'Otra que no está en la lista: '), 'escribe «m» para ver 27 más, u «o» para poner la dirección y la clave de cualquier servicio compatible con OpenAI.')),
   h('p', { class: 'fine' }, 'Al elegir Claude, Termux recomienda el Sonnet más nuevo: escribe muy bien y cuesta menos que Opus. Pon un límite de gasto en tu cuenta. Desconfía de las páginas que regalan «Claude gratis sin límite»: verían todo lo que escribes.'),
-  h('p', {}, 'Después, en Ajustes toca «⚡ Máxima potencia» para que ReelForge use los modelos más fuertes de tu servidor.')];
+  h('p', {}, 'Después, en Ajustes toca «⚡ Máxima potencia» para que ReelForge use los modelos más fuertes de tu servidor.'),
+  h('h4', {}, 'Agente Claude · Opus'),
+  h('p', {}, 'Al encender el servidor, Termux lo prepara solo: hasta tres modelos responden y un juez une lo mejor. Con dos claves o más rinde mejor. Para ver cómo está:'), command('reelforge agente'),
+  h('p', { class: 'fine' }, 'Para apagarlo: reelforge agente no. ¿Ya tenías el servidor? Toca «Actualizar» una vez.')];
 
 // In the Android app: buttons that install and open the server. They look again every time the person comes back.
 const Termux = registerPlugin('Termux');

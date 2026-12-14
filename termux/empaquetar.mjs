@@ -1,7 +1,7 @@
 // Builds public/termux/servidor.tgz: FreeLLMAPI (pinned commit) in one file + its panel + the `reelforge` command,
 // so the phone downloads ~4 MB and compiles nothing. It also writes the package's SHA-256 into public/termux.sh.
 //   node termux/empaquetar.mjs [folder with a FreeLLMAPI clone already installed]
-//   node termux/empaquetar.mjs --solo-comando   keeps the server already packed and only updates reelforge.mjs
+//   node termux/empaquetar.mjs --solo-comando   keeps the server already packed: only updates reelforge.mjs and parches.mjs
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { patchServer } from './parches.mjs';
 
 const REPO = 'https://github.com/tashfeenahmed/freellmapi.git';
 const COMMIT = 'dc8228cd45f498ffe37f20920af480207cc3745e';
@@ -77,6 +78,8 @@ if (leak) throw new Error(`El paquete contiene una ruta personal: ${leak[0]}`);
 pack();
 
 function pack() {
+  const server = join(out, 'servidor.mjs');
+  writeFileSync(server, patchServer(readFileSync(server, 'utf8')));
   cpSync(join(HERE, 'reelforge.mjs'), join(out, 'reelforge.mjs'));
   mkdirSync(dest, { recursive: true });
   rmSync(tgz, { force: true });

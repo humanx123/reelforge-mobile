@@ -90,7 +90,7 @@ async function start() {
   child.unref();
   writeFileSync(PID, String(child.pid), { mode: 0o600 });
   for (let i = 0; i < 180 && !dead; i++) {
-    if (await alive()) { await account(); return true; }
+    if (await alive()) { await account(); await agent().catch(() => {}); return true; }
     await sleep(500);
   }
   throw new Stop(`El servidor no arrancó. Últimas líneas del registro:\n${tail(12)}`);
@@ -128,15 +128,65 @@ async function account() {
   }
   saveConf({ usuario, clavePanel });
 }
-async function login() {
-  if (await start()) ok('Servidor encendido');
+async function enter() {
   await account();
   if (token) return;
   const c = conf();
   token = (await api('POST', '/api/auth/login', { email: c.usuario, password: c.clavePanel })).token;
 }
+async function login() {
+  if (await start()) ok('Servidor encendido');
+  await enter();
+}
 const unifiedKey = async () => (await api('GET', '/api/settings/api-key')).apiKey;
 const keys = async () => { const r = await api('GET', '/api/keys'); return Array.isArray(r) ? r : r.keys || []; };
+
+// ── the agent: «Claude · Opus» answered by FreeLLMAPI's fusion ──
+// Several models answer at the same time and a judge writes the final text with the best of each one. A real Claude of
+// the person is the judge; without it, the strongest model they have. What they set by hand in the panel is respected.
+const AGENT = 'claude-opus-4-5'; // the name FreeLLMAPI publishes for the Opus slot
+const JUDGES = [/claude.*(fable|opus)|^(fable|opus)/i, /claude.*sonnet/i, /^(.*\/)?gpt-[5-9]|gemini.*pro|deepseek.*(v[4-9]|r2)|kimi.*k[2-9]|nemotron.*ultra|qwen-?[3-9].*(235|480|max)|glm-?[5-9]|grok-?[4-9]/i, /mistral.*large|llama.*(4|3\.3.*70)|glm.*4\.[5-9]|gpt-oss-120/i];
+const SMALL = /flash|\bmini\b|lite|nano|small|tiny|haiku|\b\d{1,2}b\b/i;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const agentOn = () => conf().agente !== false;
+async function writers() {
+  const r = await fetch(`${origin()}/v1/models`, { signal: AbortSignal.timeout(15000), headers: { Authorization: `Bearer ${await unifiedKey()}` } });
+  // Only real models carry a status: auto, fusion and the Claude slots do not.
+  return ((await r.json()).data || []).filter((m) => m.id && m.available !== false && m.execution_status && !NOT_CHAT.test(m.id)).map((m) => m.id);
+}
+async function agent() {
+  await enter();
+  let { map: { opus } } = await api('GET', '/api/settings/anthropic-map');
+  if (!agentOn()) { if (opus === 'fusion') await api('PUT', '/api/settings/anthropic-map', { opus: 'auto' }); return null; }
+  if (opus === 'auto') ({ map: { opus } } = await api('PUT', '/api/settings/anthropic-map', { opus: 'fusion' }));
+  const list = await writers(), rank = (id) => { const i = JUDGES.findIndex((re) => re.test(id)); return i < 0 || SMALL.test(id) ? 9 : i; };
+  const best = [...list].sort((a, b) => rank(a) - rank(b))[0], judge = best && rank(best) < 9 ? best : null;
+  let { config } = await api('GET', '/api/settings/fusion');
+  const ours = conf().fusion, fresh = config.mode === 'auto' && !config.judge && config.strategy === 'synthesize' && config.k === 4;
+  if (fresh || (ours && same(ours, config))) {
+    const next = { mode: 'auto', models: [], judge, k: 3, strategy: 'synthesize', expose_panel: false };
+    if (!same(next, config)) ({ config } = await api('PUT', '/api/settings/fusion', next));
+    saveConf({ fusion: config });
+  }
+  return { models: list.length, judge: config.judge, k: config.mode === 'explicit' ? config.models.length : config.k, fusion: opus === 'fusion', target: opus };
+}
+async function agentLine() {
+  const a = await agent().catch(() => null);
+  if (!agentOn()) return say('Agente Claude · Opus: apagado · actívalo con: reelforge agente si');
+  if (!a) return warn('No se pudo preparar el agente Claude · Opus. Intenta: reelforge agente');
+  if (!a.fusion) return say(`Agente Claude · Opus: usa ${a.target} (lo elegiste en el panel)`);
+  if (!a.models) return warn('Agente Claude · Opus: falta al menos una clave · agrégala con: reelforge claves');
+  if (a.models === 1) return ok('Agente Claude · Opus listo, con un solo modelo. Agrega otra clave para que trabajen varios juntos.');
+  ok(`Agente Claude · Opus listo (fusion): hasta ${Math.min(a.k, a.models)} modelos responden y ${a.judge || 'el mejor disponible'} une lo mejor`);
+}
+async function agentCommand(v = '') {
+  if (v && !/^(si|sí|no)$/i.test(v)) throw new Stop('Usa: reelforge agente  ·  reelforge agente si  ·  reelforge agente no');
+  if (v) saveConf({ agente: !/^no$/i.test(v) });
+  await login();
+  await agentLine();
+  if (agentOn()) say(color(2, `  No es Opus de Anthropic, salvo que agregues tu clave de Claude: es el equivalente de FreeLLMAPI.\n  Cada respuesta usa varias peticiones de tus claves. Otros programas: modelo «${AGENT}» en ${origin()}/v1`));
+  else say(color(2, '  En la app se apaga aparte: Ajustes › Agente Claude · Opus.'));
+}
 
 // ── questions ──
 let typed = null; // not a terminal (tests, scripts): one answer per line
@@ -369,7 +419,7 @@ async function keysMenu(direct) {
       n = await ask(list.length ? 'Agrega otra, o escribe 0 para terminar: ' : 'Número, letra o nombre: ');
     }
     n = n.toLowerCase();
-    if (n === '0' || n === 'listo' || n === 'salir') return;
+    if (n === '0' || n === 'listo' || n === 'salir') return agentLine();
     if (!n) continue;
     try {
       if (n === 'm') await moreMenu();
@@ -408,14 +458,16 @@ async function test() {
   say('Preguntando a tu IA…');
   const t = Date.now();
   const r = await fetch(`${origin()}/v1/chat/completions`, {
-    method: 'POST', signal: AbortSignal.timeout(90000),
+    method: 'POST', signal: AbortSignal.timeout(240000),
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await unifiedKey()}` },
-    body: JSON.stringify({ model: 'auto', messages: [{ role: 'user', content: 'Responde solo: OK' }] }),
+    body: JSON.stringify({ model: agentOn() ? AGENT : 'auto', messages: [{ role: 'user', content: 'Responde solo: OK' }] }),
   });
   const j = await r.json().catch(() => ({}));
   const text = j.choices?.[0]?.message?.content;
   if (!r.ok || !text) throw new Stop(`No respondió (${r.status}): ${j.error?.message || 'sin texto'}\nRevisa tus claves con: reelforge claves`);
   ok(`Responde en ${((Date.now() - t) / 1000).toFixed(1)} s: «${text.trim().slice(0, 40)}»`);
+  const via = r.headers.get('x-routed-via') || '';
+  if (via) say(color(2, `  Respondió: ${via.replace(/^fusion\((.*)\)$/, '$1').replace(' -> ', ' · juez: ')}`));
 }
 
 async function status() {
@@ -426,6 +478,7 @@ async function status() {
   await login();
   const l = await keys();
   say(`Claves: ${l.length ? l.map(nameOf).join(', ') : 'ninguna · agrégalas con: reelforge claves'}`);
+  await agentLine();
 }
 
 function addresses() {
@@ -494,6 +547,7 @@ const HELP = `${bold('reelforge')} — tu servidor de IA en el teléfono
   reelforge claves claude   va directo a un proveedor (escribe su nombre)
   reelforge conectar   conecta la app y muestra la dirección y la clave
   reelforge probar     comprueba que la IA responde
+  reelforge agente     agente Claude · Opus: varios modelos y un juez (si|no)
   reelforge panel      abre el panel completo de FreeLLMAPI
   reelforge red si|no  deja (o no) que lo usen otros aparatos de tu Wi-Fi
   reelforge autoinicio arranca solo al encender el teléfono (Termux:Boot)
@@ -503,10 +557,10 @@ const HELP = `${bold('reelforge')} — tu servidor de IA en el teléfono
 
 const COMMANDS = {
   asistente: wizard,
-  iniciar: async () => ok(`${await start() ? 'Servidor encendido' : 'Ya estaba encendido'} en 127.0.0.1:${port()}`),
+  iniciar: async () => { ok(`${await start() ? 'Servidor encendido' : 'Ya estaba encendido'} en 127.0.0.1:${port()}`); await agentLine(); },
   detener: async () => ok(await stop() ? 'Servidor apagado' : 'Ya estaba apagado'),
   reiniciar: async () => { await stop(); await start(); ok('Servidor reiniciado'); },
-  estado: status, claves: keysMenu, conectar: connect, probar: test, panel, red: network, autoinicio: autostart,
+  estado: status, claves: keysMenu, conectar: connect, probar: test, agente: agentCommand, panel, red: network, autoinicio: autostart,
   registro: () => say(tail(60)), actualizar: update, quitar: remove, ayuda: () => say(HELP), help: () => say(HELP),
 };
 const [cmd = 'asistente', ...args] = process.argv.slice(2);

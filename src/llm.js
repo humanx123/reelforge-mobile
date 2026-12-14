@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS = {
   theme: 'brasa',
   duration: 35,
   timeout: 150,
+  fusion: true, // the «Claude · Opus» agent: several models write and a judge joins the best of each one
   skills: null, // null = every skill on
 };
 
@@ -48,6 +49,11 @@ function withTimeout(ms, outer) {
   return { signal: c.signal, done: () => clearTimeout(t) };
 }
 
+// FreeLLMAPI's `fusion`: several models answer at once and a judge writes the final text.
+export const FUSION = 'fusion';
+/** The same engine without the agent: for drawings, corrections and JSON retries, where one strong model is enough. */
+export const solo = (cfg) => { const m = modelChain(cfg.model); return m[0] === FUSION ? { ...cfg, model: m.slice(1).join(', ') || 'auto' } : cfg; };
+
 const WAITS = [4000, 10000, 20000];
 
 export async function complete(cfg, prompt, { signal, log = () => {}, temperature = 0.8 } = {}) {
@@ -56,14 +62,15 @@ export async function complete(cfg, prompt, { signal, log = () => {}, temperatur
   const models = modelChain(cfg.model);
   let last, plainTemp = false;
   for (let attempt = 0; attempt <= WAITS.length; attempt++) {
-    if (attempt) {
+    if (attempt && models[attempt - 1] === FUSION) log(`El agente no respondió (${last.message}). Sigo con ${models[attempt]}…`);
+    else if (attempt) {
       log(`${direct ? DIRECT[direct].label : 'El servidor'} está saturado (${last.message}). Reintento ${attempt}/${WAITS.length}…`);
       await new Promise((r) => setTimeout(r, WAITS[attempt - 1]));
       if (signal?.aborted) throw signal.reason || new Error('cancelado');
     }
     const model = models[attempt % models.length];
-    log(`Pensando con ${model}…`);
-    const ms = Math.max(cfg.timeout || 150, direct ? cfg.timeoutMin ?? 300 : 0) * 1000; // the strong models think before they write
+    log(model === FUSION ? 'El agente Opus está pensando: varios modelos escriben y un juez une lo mejor…' : `Pensando con ${model}…`);
+    const ms = Math.max(cfg.timeout || 150, model === FUSION ? cfg.timeoutMin ?? 300 : 0, direct ? cfg.timeoutMin ?? 300 : 0) * 1000; // the strong models think before they write
     const tm = withTimeout(ms, signal);
     try {
       if (direct) {
@@ -85,7 +92,7 @@ export async function complete(cfg, prompt, { signal, log = () => {}, temperatur
         try { const j = JSON.parse(text); msg = j.error?.message || j.error || msg; } catch {}
         // Some strong models take no temperature, and one model of the list can be gone: the next try solves both.
         if (r.status === 400 && !plainTemp && /temperature/i.test(msg)) { plainTemp = true; last = new Error(`${model}: ${msg}`); continue; }
-        if ([400, 404].includes(r.status) && models.length > 1 && attempt < WAITS.length) { last = new Error(`${model}: ${msg}`); continue; }
+        if ([400, 404, 413].includes(r.status) && models.length > 1 && attempt < WAITS.length) { last = new Error(`${model}: ${msg}`); continue; }
         throw Object.assign(new Error(r.status === 424 ? msg : `El servidor respondió ${r.status}: ${msg}`), { fatal: true });
       }
       const out = JSON.parse(text)?.choices?.[0]?.message?.content;
@@ -111,7 +118,7 @@ export function parseJson(text) {
 export async function askJson(cfg, prompt, opts = {}) {
   const first = await complete(cfg, prompt, opts);
   try { return parseJson(first); } catch {
-    const again = await complete(cfg, `${prompt}\n\nIMPORTANTE: responde únicamente con el objeto JSON, sin texto antes ni después.`, opts);
+    const again = await complete(solo(cfg), `${prompt}\n\nIMPORTANTE: responde únicamente con el objeto JSON, sin texto antes ni después.`, opts);
     try { return parseJson(again); } catch { throw new Error('El modelo no devolvió JSON válido. Prueba otra vez o sube la potencia.'); }
   }
 }
@@ -148,26 +155,36 @@ export async function connect(input, apiKey) {
 
 // The strongest models the server has available, best first, ending in "auto" as the safety net.
 const RANK = [/fable|opus|claude.*sonnet/i, /nemotron.*ultra|deepseek.*(v[4-9]|r2)|kimi.*k[2-9]|qwen-?[3-9].*(235|480|max)|gpt-?[5-9]|gemini.*(pro|[3-9])|glm.*[5-9](\.\d)?$|grok-?[4-9]/i, /sonnet|mistral.*large|llama.*(4|3\.3.*70)|glm.*4\.[5-9]|gpt-oss-120/i];
+// FreeLLMAPI also lists the Claude slots (claude-opus-4-5…): names that go to another model, with no status of their own.
+const slot = (m) => /^claude-(opus|sonnet|haiku)-4-5$/.test(m.id) && m.owned_by === 'freellmapi' && !m.execution_status;
 export function rankModels(list, max = 4) {
   const score = (id) => { if (/flash|\bmini\b|lite|nano|small|tiny|\b[0-9]b\b|\bbatch\b|image|\btts\b|embed|transcri|\blive\b|audio/i.test(id)) return 9; const i = RANK.findIndex((re) => re.test(id)); return i < 0 ? 9 : i; };
-  const best = list.filter((m) => m.available !== false && m.id !== 'auto').map((m) => m.id)
+  const best = list.filter((m) => m.available !== false && m.id !== 'auto' && !slot(m)).map((m) => m.id)
     .filter((id) => score(id) < 9).sort((a, b) => score(a) - score(b)).slice(0, max);
   return [...best, 'auto'].join(', ');
 }
 
-// «auto» lets the server pick any free model. For writing and directing, the strongest ones it has go first.
+// Who writes and directs: the agent first (if the server has `fusion`), then its strongest models. With «Rápida», or
+// with one exact model written by the person, nothing changes.
 const ranked = new Map();
 export async function strongest(cfg) {
-  if (!cfg.baseUrl || directOf(cfg.baseUrl) || cfg.power === 'rapida' || modelChain(cfg.model).join() !== 'auto') return cfg;
-  const was = ranked.get(cfg.baseUrl);
-  if (was && Date.now() - was.at < 600000) return { ...cfg, model: was.model };
-  try {
-    const model = rankModels(await listModels(cfg), 3);
-    ranked.set(cfg.baseUrl, { at: Date.now(), model });
-    return { ...cfg, model };
-  } catch { return cfg; }
+  const chain = modelChain(cfg.model);
+  if (!cfg.baseUrl || directOf(cfg.baseUrl) || cfg.power === 'rapida' || chain.at(-1) !== 'auto') return cfg;
+  let was = ranked.get(cfg.baseUrl);
+  if (!was || Date.now() - was.at > 600000) {
+    try {
+      const list = await listModels(cfg);
+      was = { at: Date.now(), model: rankModels(list, 3), fusion: list.some((m) => m.id === FUSION && m.available !== false) };
+      ranked.set(cfg.baseUrl, was);
+    } catch { return cfg; }
+  }
+  const model = chain.length > 1 ? chain.join(', ') : was.model;
+  return { ...cfg, model: was.fusion && cfg.fusion !== false && chain[0] !== FUSION ? `${FUSION}, ${model}` : model };
 }
 export const forgetRank = () => ranked.clear();
+
+/** Whether this server can run the agent. */
+export const hasFusion = async (cfg) => !!cfg.baseUrl && !directOf(cfg.baseUrl) && modelChain((await strongest({ ...cfg, model: 'auto', power: 'alta', fusion: true })).model)[0] === FUSION;
 
 export async function testEngine(cfg) {
   const t0 = performance.now();

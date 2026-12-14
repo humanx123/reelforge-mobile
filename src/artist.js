@@ -1,6 +1,6 @@
 // How the «Ilustrado» reels are planned with the user's own engine. A strong example and a fixed set of templates teach the
 // model what a good scene is; the code measures the answer and asks again only for the scenes that came out weak.
-import { complete, askJson, POWERS } from './llm.js';
+import { complete, askJson, solo, POWERS } from './llm.js';
 import { skillBlock } from './skills.js';
 import { PROP_NAMES, PALETTES, PROPS, findProp } from './props.js';
 import { TEMPLATES, templateHelp, cleanArt, cleanDraws, autoArt, critique, saidNumbers } from './illus.js';
@@ -105,6 +105,7 @@ export async function planArt(cfg, p, list, base, { log = () => {}, signal } = {
   const opts = { log, signal }, said = saidNumbers(list.join(' ')), last = list.length - 1;
   log('Imaginando cada escena…');
   const raw = await askJson(cfg, illusPrompt(p, cfg, list), opts);
+  cfg = solo(cfg); // drawings and corrections: one strong model is enough
   let scenes = (Array.isArray(raw.scenes) ? raw.scenes : []).slice(0, list.length).map((x) => (x && typeof x === 'object' ? { ...x, ...(x.art || {}) } : {}));
   while (scenes.length < list.length) scenes.push({});
   let draws = (NEW_DRAWS[cfg.power] ?? 2) ? await drawMissing(cfg, raw, scenes, opts) : {};
@@ -135,6 +136,7 @@ export async function planArt(cfg, p, list, base, { log = () => {}, signal } = {
 export async function reimagine(cfg, p, list, idx, { log = () => {}, signal, why = 'quien hace el video quiere otra idea, distinta de la actual' } = {}) {
   const opts = { log, signal }, said = saidNumbers(list.join(' ')), now = p.board.map((x) => ({ ...(x.art || {}), keyword: x.keyword }));
   const raw = await askJson(cfg, fixPrompt(p, list, now, idx.map((i) => ({ i, why })), cfg), opts), got = list.map(() => ({})), arts = {};
+  cfg = solo(cfg);
   for (const [j, x] of (Array.isArray(raw.scenes) ? raw.scenes : []).entries()) { const n = Number(x?.n) - 1, i = idx.includes(n) ? n : idx[j]; if (i !== undefined) got[i] = { ...x, ...(x?.art || {}) }; }
   const draws = { ...(p.draws || {}), ...((NEW_DRAWS[cfg.power] ?? 2) ? await drawMissing(cfg, raw, idx.map((i) => got[i]), opts) : {}) };
   const named = (x) => (typeof x === 'string' && draws[key(x)] ? `#${key(x)}` : x);

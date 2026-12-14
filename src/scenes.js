@@ -2,7 +2,7 @@
 // storyboard (free models do this well); the app's renderer draws it with a fixed, polished kit.
 import { ICON_NAMES } from './icons.js';
 import { skillBlock, isOn } from './skills.js';
-import { askJson, POWERS, strongest } from './llm.js';
+import { askJson, POWERS, solo, strongest } from './llm.js';
 import { planArt, reimagine, drawOne } from './artist.js';
 import { LEAD, validMarks } from './sync.js';
 import { PLACES, ACTIONS, SHOTS, CUTS, PAIRS, varied } from './director.js';
@@ -249,7 +249,7 @@ export async function writeScript(cfg, topic, opts = {}) {
   const raw = await askJson(cfg, scriptPrompt(topic, cfg, { ...opts, options }), opts);
   const first = readScript(raw, { title: topic });
   if (!first.hook || !first.script) throw new Error('El modelo no escribió un guion completo. Intenta otra vez.');
-  const p = await fitLength(cfg, await polish(cfg, first, options, opts), options, opts);
+  const p = await fitLength(solo(cfg), await polish(solo(cfg), first, options, opts), options, opts);
   const look = options.look === 'auto' ? raw.look : options.look;
   return { ...p, ...(typeof look === 'string' && Object.hasOwn(LOOKS, look) && { look }), opts: options };
 }
@@ -313,7 +313,7 @@ export async function planScenes(cfg, p, { log = () => {}, signal } = {}) {
   const reviews = POWERS[cfg.power]?.reviews ?? 1;
   for (let i = 0; i < reviews; i++) {
     log(`Revisión de dirección ${i + 1}/${reviews}…`);
-    try { board = normalizeBoard(await askJson(cfg, reviewPrompt(p, cfg, board), { log, signal }), p); } catch (e) { log(`Revisión omitida: ${e.message}`); }
+    try { board = normalizeBoard(await askJson(solo(cfg), reviewPrompt(p, cfg, board), { log, signal }), p); } catch (e) { log(`Revisión omitida: ${e.message}`); }
   }
   return varied(fit(board, p.opts));
 }
@@ -337,7 +337,7 @@ export async function newIdeas(cfg, p, idx, opts = {}) {
   if (Object.keys(r.draws).length) p.draws = r.draws;
   return Object.keys(r.arts).length;
 }
-export const newDrawing = async (cfg, what, opts) => drawOne(await strongest(cfg), what, opts);
+export const newDrawing = async (cfg, what, opts) => drawOne(solo(await strongest(cfg)), what, opts);
 
 export async function publishTexts(cfg, p, opts = {}) {
   return askJson(cfg, publishPrompt(p, cfg), opts);
