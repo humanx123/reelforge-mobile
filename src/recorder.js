@@ -5,7 +5,7 @@ import { TakeClock, LEAD } from './sync.js';
 const make = (tag, cls, text = '') => Object.assign(document.createElement(tag), { className: cls, textContent: text });
 
 // Resolves { blob, marks } or null when the user cancels.
-export async function recordOverVideo({ times, mode, draw, images = [] }) {
+export async function recordOverVideo({ times, mode, draw, images = [], music = null }) {
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
   catch { throw new Error('Permite el micrófono para grabar la voz.'); }
@@ -40,10 +40,12 @@ export async function recordOverVideo({ times, mode, draw, images = [] }) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     const rec = new MediaRecorder(stream);
-    let t0 = 0, raf = 0, timer = 0, keep = true, marks = null;
+    let t0 = 0, raf = 0, timer = 0, keep = true, marks = null, song = null;
     const secs = () => (performance.now() - t0) / 1000;
     const close = () => {
       cancelAnimationFrame(raf); clearInterval(timer);
+      try { song?.stop(); } catch { /* already stopped */ }
+      music?.ctx?.close?.().catch(() => {});
       stream.getTracks().forEach((t) => t.stop());
       window.removeEventListener('hashchange', abort);
       document.removeEventListener('visibilitychange', hidden);
@@ -66,7 +68,15 @@ export async function recordOverVideo({ times, mode, draw, images = [] }) {
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     rec.onerror = () => { close(); reject(new Error('El micrófono dejó de responder. Intenta otra vez.')); };
     rec.onstop = () => { close(); resolve(keep ? { blob: new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), marks: marks || clock.finish(secs()) } : null); };
-    rec.onstart = () => { t0 = performance.now(); btn.disabled = false; dot.classList.add('live'); frame(); };
+    // The reel's music plays softly while you read: the final video mixes it again under the clean voice.
+    const play = () => {
+      if (!music?.ctx || !music.buffer) return;
+      music.ctx.resume?.().catch(() => {});
+      const g = music.ctx.createGain(); g.gain.value = music.gain ?? 0.08;
+      song = music.ctx.createBufferSource(); song.buffer = music.buffer; song.loop = true;
+      song.connect(g).connect(music.ctx.destination); song.start();
+    };
+    rec.onstart = () => { play(); t0 = performance.now(); btn.disabled = false; dot.classList.add('live'); frame(); };
     stage.onclick = tap; read.onclick = tap;
     btn.onclick = () => (waits() ? tap() : finish());
     cancel.onclick = abort;

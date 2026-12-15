@@ -294,3 +294,42 @@ input.code { font-size: 26px; letter-spacing: .3em; text-align: center; font-wei
 .dcell small { color: #d9d0f5; font-size: 11px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 .askrow { display: flex; gap: 8px; align-items: center; }
 .askrow input { flex: 1; min-width: 0; }
+
+/* waiting ring with cancel */
+.busy .busyx { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 14px; width: 46px; height: 46px; border-radius: 50%; font-size: 22px; line-height: 1; background: rgba(255,255,255,.08); color: var(--text, #f4ece8); border: 1px solid rgba(255,255,255,.18); padding: 0; }
+.busy .busyx:disabled { opacity: .4; }
+.ringbox { position: relative; width: 132px; height: 132px; display: grid; place-items: center; }
+.ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 9; }
+.ring .track { stroke: #2a2126; }
+.ring .arc { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
+.ringbox .pct { font-size: 26px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .ring .arc { transition: none; } }
+/* scene editor */
+.stools { display: grid; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(255,255,255,.12); }
+.stools .sh { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.stools select { flex: 1 1 140px; min-width: 0; }
+.stools input[type=number] { width: 84px; flex: 0 0 auto; }
+.addscene { margin-top: 4px; }
+.addscene summary { cursor: pointer; color: var(--accent); font-weight: 700; padding: 6px 0; }
+.addscene textarea { width: 100%; margin: 6px 0; }
+.addscene .sh { display: flex; gap: 8px; }
+.addscene select { flex: 1; }
+
+/* research chat */
+.bib summary { cursor: pointer; }
+.bchat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-height: 60vh; overflow-y: auto; margin: 10px 0; padding-right: 2px; }
+.bmsg { padding: 10px 12px; border-radius: 14px; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
+.bmsg.yo { justify-self: end; max-width: 85%; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.bmsg.ia { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); border-bottom-left-radius: 4px; display: grid; gap: 8px; }
+.bmsg.ia > p { margin: 0; white-space: pre-wrap; }
+.bref { display: grid; gap: 4px; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,.18); border-left: 3px solid transparent; }
+.bref.on { border-left-color: var(--accent); }
+.bref b { font-size: 14px; line-height: 1.3; }
+.bref small { color: var(--muted); }
+.bref .sh { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.bref .link { word-break: break-all; font-size: 12px; }
+.bask { display: flex; gap: 8px; align-items: flex-end; }
+.bask textarea { flex: 1 1 auto; min-width: 0; }
+.bask .primary { flex: 0 0 auto; width: auto; padding-inline: 18px; }
+.bpicked .sh { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }

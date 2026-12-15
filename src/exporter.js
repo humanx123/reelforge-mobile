@@ -11,7 +11,7 @@ export function canExport() {
 }
 
 // The voice over the reel's own music (see music.js), both original: no samples and no licences.
-export async function renderAudio(duration, voiceBuffer, { music = 0.16, score } = {}) {
+export async function renderAudio(duration, voiceBuffer, { music = 0.16, score, times } = {}) {
   const rate = 48000;
   const ctx = new OfflineAudioContext(2, Math.ceil(duration * rate), rate);
   const master = ctx.createGain();
@@ -31,8 +31,20 @@ export async function renderAudio(duration, voiceBuffer, { music = 0.16, score }
     comp.ratio.value = 3;
     const vg = ctx.createGain();
     vg.gain.value = 1.15;
-    src.connect(comp).connect(vg).connect(master);
-    src.start(0.25);
+    comp.connect(vg).connect(master);
+    // Scenes with their own seconds: each phrase of the voice plays at the start of its scene.
+    const parts = (times || []).filter((x) => x.vs != null && x.ve > x.vs);
+    if (parts.length) {
+      for (const x of parts) {
+        const piece = ctx.createBufferSource();
+        piece.buffer = voiceBuffer;
+        piece.connect(comp);
+        piece.start(x.start, x.vs, Math.min(x.ve, voiceBuffer.duration) - x.vs);
+      }
+    } else {
+      src.connect(comp);
+      src.start(0.25);
+    }
   }
   return ctx.startRendering();
 }
@@ -106,7 +118,7 @@ export async function exportMp4(proj, opts, { voiceBuffer, onProgress = () => {}
 
   if (ac) {
     onProgress(0.92);
-    const buf = await renderAudio(duration, voiceBuffer, { music: opts.music ?? 0.16, score: opts.score });
+    const buf = await renderAudio(duration, voiceBuffer, { music: opts.music ?? 0.16, score: opts.score, times });
     const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: (e) => { fail = e; } });
     aenc.configure({ codec: ac.codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 });
     const chunk = 4800;

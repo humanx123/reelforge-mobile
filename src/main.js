@@ -25,6 +25,7 @@ import { PALETTES, PROP_NAMES, PROPS } from './props.js';
 import { TEMPLATES, FX, autoArt, fillArt, paletteOf } from './illus.js';
 import { paintSvg } from './svg.js';
 import * as MU from './music.js';
+import * as BI from './biblio.js';
 
 // The illustrated reels are lettered with a font that travels with the app; a canvas only uses it once it is loaded.
 const fonts = Promise.all([800, 900].map((w) => document.fonts.load(`${w} 60px Nunito`, 'Aáñ1'))).catch(() => {});
@@ -60,13 +61,38 @@ const cfg = () => ({ ...LLM.DEFAULT_SETTINGS, ...(S.data?.settings || {}) });
 const save = () => ST.saveData(S.session, S.data);
 const project = (id) => S.data.projects.find((p) => p.id === id);
 
+// The waiting screen: a ring with the percentage (real when the task reports it, estimated from its steps otherwise)
+// and an ✕ that cancels. Tasks get the cancel signal as `log.signal`; a task that ignores it is simply abandoned.
 async function busy(label, fn, logEl) {
   if (S.busy) return toast('Espera a que termine la tarea en curso.');
   S.busy = true;
-  const ov = h('div', { class: 'busy' }, h('div', { class: 'spin' }), h('b', {}, label), h('span', { class: 'stage' }, ''), h('small', {}, ''));
+  const ctl = new AbortController();
+  const R = 52, C = 2 * Math.PI * R;
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 120 120'); svg.setAttribute('class', 'ring');
+  svg.innerHTML = `<circle cx="60" cy="60" r="${R}" class="track"/><circle cx="60" cy="60" r="${R}" class="arc" stroke-dasharray="${C}" stroke-dashoffset="${C}"/>`;
+  const pct = h('b', { class: 'pct' }, '0 %');
+  const close = h('button', { class: 'busyx', 'aria-label': 'Cancelar', title: 'Cancelar', onclick: () => { if (ctl.signal.aborted) return; ctl.abort(new Error('Cancelado.')); close.disabled = true; ov.querySelector('.stage').textContent = 'Cancelando…'; } }, '✕');
+  const ov = h('div', { class: 'busy', role: 'dialog', 'aria-live': 'polite' }, close, h('div', { class: 'ringbox' }, svg, pct), h('b', {}, label), h('span', { class: 'stage' }, ''), h('small', {}, ''));
   document.body.append(ov);
-  const log = (m) => { ov.querySelector(m.startsWith('Pensando con') ? 'small' : '.stage').textContent = m; if (logEl) logEl.textContent = m; };
-  try { return await fn(log); } catch (e) { toast(e.message || String(e), 'err'); return undefined; } finally { ov.remove(); S.busy = false; }
+  let shown = 0, real = false, steps = 0;
+  const set = (x) => { shown = Math.max(shown, Math.min(0.99, x)); svg.lastChild.setAttribute('stroke-dashoffset', String(C * (1 - shown))); pct.textContent = `${Math.round(shown * 100)} %`; };
+  // Without real numbers the ring creeps towards 90 % and each new step of the task pushes it forward.
+  const tick = setInterval(() => { if (!real) set(shown + (0.9 - shown) * 0.012); }, 250);
+  const log = (m) => {
+    m = String(m);
+    const n = m.match(/(\d{1,3}(?:[.,]\d+)?)\s*%/);
+    if (n) { real = true; set(Number(n[1].replace(',', '.')) / 100); } else if (!real) { steps++; set(shown + (0.9 - shown) * 0.18); }
+    ov.querySelector(m.startsWith('Pensando con') ? 'small' : '.stage').textContent = m;
+    if (logEl) logEl.textContent = m;
+  };
+  log.signal = ctl.signal;
+  log.progress = (x) => { real = true; set(x); };
+  const cancelled = new Promise((_, rej) => ctl.signal.addEventListener('abort', () => rej(ctl.signal.reason), { once: true }));
+  cancelled.catch(() => {});
+  try { return await Promise.race([fn(log, ctl.signal), cancelled]); }
+  catch (e) { if (ctl.signal.aborted) toast('Tarea cancelada.'); else toast(e.message || String(e), 'err'); return undefined; }
+  finally { clearInterval(tick); ov.remove(); S.busy = false; }
 }
 
 // ── router ──
@@ -308,7 +334,8 @@ function createView() {
   const create = async (c, log) => {
     const text = { topic: topic.value.trim(), source: source.value.trim() };
     const p = await SC.writeScript(c, text.topic, { source: text.source, options, log });
-    return { id: uid(), created: Date.now(), ...text, ...p, ...(options.theme && { theme: options.theme }), ...(options.motion !== 'cine' && { motion: options.motion }), board: null, hooks: [], publish: null, voiceDur: 0 };
+    const refs = (S.biblio?.chosen || []).map((r) => ({ title: r.title, authors: r.authors.slice(0, 6), year: r.year, journal: r.journal, doi: r.doi, url: r.url, short: BI.shortRef(r), use: true }));
+    return { id: uid(), created: Date.now(), ...text, ...p, ...(refs.length && { refs }), ...(options.theme && { theme: options.theme }), ...(options.motion !== 'cine' && { motion: options.motion }), board: null, hooks: [], publish: null, voiceDur: 0 };
   };
   const go1 = async () => {
     if (!topic.value.trim()) return toast('Escribe el tema del video.');
@@ -325,9 +352,9 @@ function createView() {
     const id = await busy('Creando el reel completo…', async (log) => {
       const proj = await create(c, log);
       log('Guion listo. Planeando escenas…');
-      proj.board = await SC.planScenes(c, proj, { log });
-      proj.score = await MU.composeMusic(c, proj, { log });
-      if (isOn(c, 'publicar-redes')) { log('Escribiendo los textos para redes…'); proj.publish = await SC.publishTexts(c, proj, { log }).catch(() => null); }
+      proj.board = await SC.planScenes(c, proj, { log, signal: log.signal });
+      proj.score = await MU.composeMusic(c, proj, { log, signal: log.signal });
+      if (isOn(c, 'publicar-redes')) { log('Escribiendo los textos para redes…'); proj.publish = await SC.publishTexts(c, proj, { log, signal: log.signal }).catch(() => null); }
       S.data.projects.unshift(proj);
       await save();
       return proj.id;
@@ -337,11 +364,71 @@ function createView() {
   const recent = S.data.projects.slice(0, 3);
   return h('section', {},
     h('h2', {}, 'Nuevo reel'),
+    biblioChat(topic, source, det),
     h('div', { class: 'card' }, h('label', {}, 'Tema'), topic, det),
     h('div', { class: 'card' }, h('h3', {}, 'Cómo será tu video'), panel,
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: go1 }, 'Escribir guion'), h('button', { class: 'ghost', onclick: auto }, '⚡ Todo automático'))),
     !cfg().baseUrl ? h('div', { class: 'note warn' }, 'Primero conecta tu motor de IA en ', h('a', { href: '#/ajustes' }, 'Ajustes › Conectar motor'), '.') : null,
     recent.length ? h('div', {}, h('h3', {}, 'Recientes'), recent.map(projectCard), h('button', { class: 'link', onclick: () => go('#/produccion') }, 'Ver toda la producción ›')) : null);
+}
+
+// ── research chat: real papers from OpenAlex, PubMed and Crossref, answered by the AI citing only those ──
+function biblioChat(topic, source, det) {
+  const B = (S.biblio ||= { msgs: [], chosen: [] });
+  const box = h('div', { class: 'bchat', 'aria-live': 'polite' });
+  const ask = h('textarea', { rows: 2, placeholder: 'Ej.: ¿Qué estudios hay sobre microplásticos en tejido humano?', maxlength: 400 });
+  const picked = h('div', { class: 'bpicked' });
+  const isChosen = (r) => B.chosen.some((x) => (x.doi && x.doi === r.doi) || x.title === r.title);
+  const toggle = (r) => { if (isChosen(r)) B.chosen = B.chosen.filter((x) => !((x.doi && x.doi === r.doi) || x.title === r.title)); else B.chosen.push(r); paint(); };
+  const refCard = (r, i) => h('div', { class: `bref ${isChosen(r) ? 'on' : ''}` },
+    h('b', {}, `[${i + 1}] ${r.title}`),
+    h('small', {}, [BI.shortRef(r), r.cites ? `${r.cites} citas` : '', r.src].filter(Boolean).join(' · ')),
+    r.abstract ? h('details', {}, h('summary', {}, 'Resumen'), h('p', { class: 'fine' }, r.abstract)) : null,
+    h('div', { class: 'sh' },
+      h('button', { class: `${isChosen(r) ? 'primary' : 'ghost'} small`, onclick: () => toggle(r) }, isChosen(r) ? '✓ En mis fuentes' : '＋ Usar'),
+      r.url ? h('a', { class: 'link', href: r.doi ? `https://doi.org/${r.doi}` : r.url, target: '_blank', rel: 'noopener' }, r.doi ? `doi:${r.doi}` : 'Abrir') : null));
+  const paint = () => {
+    box.replaceChildren(...(B.msgs.length ? B.msgs.map((m) => m.who === 'yo'
+      ? h('div', { class: 'bmsg yo' }, m.text)
+      : h('div', { class: 'bmsg ia' }, m.text ? h('p', {}, m.text) : null, m.refs?.length ? m.refs.map(refCard) : h('p', { class: 'fine' }, 'No encontré artículos para eso. Prueba con otras palabras.')))
+      : [h('p', { class: 'fine' }, 'Pregunta por un tema y te muestro artículos reales (con DOI) para construir el guion. Marca los que quieras usar.')]));
+    picked.replaceChildren(B.chosen.length ? h('div', { class: 'sh' },
+      h('span', { class: 'fine' }, `${B.chosen.length} fuente${B.chosen.length > 1 ? 's' : ''} elegida${B.chosen.length > 1 ? 's' : ''}`),
+      h('button', { class: 'primary small', onclick: useChosen }, '↓ Pasar a Fuente o notas'),
+      h('button', { class: 'link', onclick: () => { B.chosen = []; paint(); } }, 'Quitar')) : '');
+    box.scrollTop = box.scrollHeight;
+  };
+  const useChosen = () => {
+    const lines = B.chosen.map((r, i) => `[${i + 1}] ${BI.fullRef(r)}${r.abstract ? `\nResumen: ${r.abstract.slice(0, 900)}` : ''}`);
+    const lastAnswer = [...B.msgs].reverse().find((m) => m.who === 'ia' && m.text)?.text;
+    const block = `Referencias reales (usa solo estos datos y cita la fuente en pantalla):\n${lines.join('\n\n')}${lastAnswer ? `\n\nNotas de la búsqueda:\n${lastAnswer}` : ''}`;
+    source.value = (source.value.trim() ? `${source.value.trim()}\n\n` : '') + block;
+    source.value = source.value.slice(0, 16000);
+    if (!topic.value.trim()) topic.value = B.msgs.find((m) => m.who === 'yo')?.text || '';
+    det.open = true; toast('Fuentes pasadas a «Fuente o notas».');
+    det.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  const send = async () => {
+    const q = ask.value.trim();
+    if (!q) return toast('Escribe qué quieres investigar.');
+    const c = cfg();
+    const res = await busy('Buscando artículos reales…', async (log) => {
+      const { refs } = await BI.search(c.baseUrl ? c : null, q, { log, signal: log.signal });
+      let text = '';
+      if (c.baseUrl && refs.length) { log('Leyendo los resúmenes y escribiendo la respuesta…'); text = await BI.answer(c, q, refs, B.msgs, { log, signal: log.signal }).catch((e) => { if (log.signal.aborted) throw e; return ''; }); }
+      return { refs, text };
+    });
+    if (!res) return;
+    B.msgs.push({ who: 'yo', text: q }, { who: 'ia', text: res.text || (c.baseUrl ? '' : 'Conecta tu motor de IA para recibir un resumen; los artículos sí son reales.'), refs: res.refs });
+    ask.value = '';
+    paint();
+  };
+  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  paint();
+  return h('details', { class: 'card bib', open: B.msgs.length > 0 }, h('summary', {}, h('b', {}, '🔎 Investigar con fuentes reales')), box,
+    h('div', { class: 'bask' }, ask, h('button', { class: 'primary', onclick: send, 'aria-label': 'Buscar' }, 'Buscar')),
+    picked,
+    B.msgs.length ? h('button', { class: 'link', onclick: () => { B.msgs = []; paint(); } }, 'Borrar conversación') : null);
 }
 
 function pickFile(accept) {
@@ -438,7 +525,7 @@ function scriptTab(p) {
     h('div', { class: 'card' }, field('Título', title), field('Gancho (frase 1)', hook),
       isOn(c, 'variaciones-hook') ? h('button', { class: 'ghost small', onclick: async () => {
         await keep();
-        const list = await busy('Escribiendo variaciones del gancho…', (log) => SC.hookVariants(cfg(), p, { log }));
+        const list = await busy('Escribiendo variaciones del gancho…', (log) => SC.hookVariants(cfg(), p, { log, signal: log.signal }));
         if (!list) return;
         p.hooks = list; await save();
         hooksBox.replaceChildren(...list.map((x) => hookOption(p, x, hook)));
@@ -456,7 +543,7 @@ function scriptTab(p) {
     moreCard(p, keep), h('div', { class: 'card' }, h('h3', {}, 'Qué se lee en pantalla'), h('p', { class: 'fine' }, 'Toca una frase para mostrar u ocultar su texto. Lo oculto se sigue narrando y conserva su animación.'), lines),
     h('div', { class: 'row' },
       h('button', { class: 'ghost', onclick: async () => {
-        const np = await busy('Reescribiendo el guion…', (log) => SC.writeScript(cfg(), p.topic, { source: p.source, options: optionsOf(p), log }));
+        const np = await busy('Reescribiendo el guion…', (log) => SC.writeScript(cfg(), p.topic, { source: p.source, options: optionsOf(p), log, signal: log.signal }));
         if (!np) return;
         Object.assign(p, np); syncBoard(p); await save(); route();
       } }, '↻ Otro guion'),
@@ -490,7 +577,7 @@ function moreCard(p, keep) {
       p.script = more.script;
       for (const x of more.added) SC.setHidden(p, x, !show);
       const fresh = syncBoard(p);
-      if (fresh.length && kindOf(p) === 'ilustrado') { log('Dibujando las escenas nuevas…'); await SC.newIdeas(c, p, fresh, { log }).catch((e) => log(`Dibujo automático: ${e.message}`)); }
+      if (fresh.length && kindOf(p) === 'ilustrado') { log('Dibujando las escenas nuevas…'); await SC.newIdeas(c, p, fresh, { log, signal: log.signal }).catch((e) => log(`Dibujo automático: ${e.message}`)); }
       // The old recording no longer matches the phrases.
       if (p.voiceDur) { await ST.deleteVoice(S.session, p.id); await ST.deleteVoice(S.session, `${p.id}~orig`).catch(() => {}); p.voiceDur = 0; delete p.voiceEnh; delete p.marks; delete p.voiceSrc; }
       await save();
@@ -521,8 +608,8 @@ function hookOption(p, x, hookEl) {
 function scenesTab(p) {
   const plan = async () => {
     const b = await busy('Planeando las escenas…', async (log) => {
-      const board = await SC.planScenes(cfg(), p, { log });
-      if (!p.score) p.score = await MU.composeMusic(cfg(), p, { log });
+      const board = await SC.planScenes(cfg(), p, { log, signal: log.signal });
+      if (!p.score) p.score = await MU.composeMusic(cfg(), p, { log, signal: log.signal });
       return board;
     });
     if (!b) return;
@@ -565,6 +652,7 @@ function scenesTab(p) {
         p.board.forEach((s) => { delete s.place; delete s.action; delete s.shots; delete s.cut; });
         await save(); route();
       } }, '🎲 Otra dirección') : null),
+    p.voiceStale ? h('p', { class: 'note warn' }, STALE) : null,
     drawn && p.board.every((s) => !s.art || s.art.auto) ? h('p', { class: 'note warn' }, 'Estas escenas aún usan los dibujos automáticos. Toca «Replanear» para que la IA imagine una metáfora para cada frase.') : null,
     projectOptions(p, 'El estilo y el color cambian al momento. Para aplicar las animaciones, los lugares, las tomas y los cortes toca «Replanear» (usa la IA) u «Otra dirección» (sin IA).'),
     h('div', { class: 'scenes' }, p.board.map((s, i) => {
@@ -586,9 +674,49 @@ function scenesTab(p) {
         } }, s.img ? '📷 Cambiar foto' : '📷 Foto de fondo'),
         s.img ? h('button', { class: 'link', onclick: async () => { await ST.deleteImage(S.session, s.img); delete s.img; await save(); route(); } }, 'Quitar') : null);
       if (drawn) return artScene(p, s, i, photo);
-      return h('div', { class: 'scene' }, h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), kind, icon), head, h('small', {}, s.text), direction(s, i), photo);
+      return h('div', { class: 'scene' }, h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), kind, icon), head, h('small', {}, s.text), sceneTools(p, s, i), !s.show ? direction(s, i) : null, photo);
     })),
+    addSceneBox(p, p.board.length - 1, '＋ Agregar escena antes del cierre'),
     h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: plan }, '↻ Replanear'), h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/voz`) }, 'Siguiente: voz ›')));
+}
+
+// ── editing each scene: order, length, format; new scenes ──
+const STALE = 'Cambiaste el orden o las frases: la voz grabada ya no coincide. Vuelve a generarla en la pestaña Voz.';
+function sceneTools(p, s, i) {
+  const n = p.board.length, nat = (() => { const t = SC.phraseTimes({ ...p, board: null }, p.voiceDur)[i]; return t ? t.end - t.start : 0; })();
+  const redo = async (fn) => { fn(); await save(); route(); };
+  const secs = SC.secsOf(s);
+  const secsIn = h('input', { type: 'number', inputmode: 'decimal', min: 1, max: 30, step: 0.5, value: secs || Math.max(1, Math.round(nat * 2) / 2), disabled: !secs, 'aria-label': 'Segundos de la escena',
+    onchange: async (e) => { s.secs = SC.secsOf({ secs: e.target.value }) || 1; await save(); route(); } });
+  const mode = h('select', { 'aria-label': 'Duración', onchange: (e) => redo(() => { if (e.target.value === 'auto') delete s.secs; else s.secs = SC.secsOf({ secs: Math.max(1, Math.round(nat * 2) / 2) }) || 3; }) },
+    h('option', { value: 'auto', selected: !secs }, `Según el texto (${nat.toFixed(1)} s)`), h('option', { value: 'fijo', selected: !!secs }, 'Segundos fijos'));
+  const show = h('select', { 'aria-label': 'Tipo de escena', onchange: (e) => redo(() => { if (e.target.value === 'anim') delete s.show; else s.show = e.target.value; }) },
+    Object.entries(SC.SHOWS).map(([k, v]) => h('option', { value: k, selected: k === (s.show || 'anim') }, v)));
+  const extra = s.show === 'cita' ? field('Cita y fuente', h('div', { class: 'col' },
+      h('input', { value: s.quote || '', placeholder: 'Frase citada (vacío = el texto de la escena)', maxlength: 160, onchange: async (e) => { s.quote = e.target.value.trim(); await save(); } }),
+      h('input', { value: s.cite || '', placeholder: (p.refs || []).find((r) => r.use)?.short || 'Autor et al., Revista (año)', maxlength: 120, onchange: async (e) => { s.cite = e.target.value.trim(); await save(); } })))
+    : s.show === 'cifra' ? field('Cifra', h('input', { value: s.value || '', placeholder: 'Ej.: 83 %', maxlength: 12, onchange: async (e) => { s.value = e.target.value.trim(); await save(); } }))
+    : s.show === 'foto' && !s.img ? h('p', { class: 'fine' }, 'Elige una foto abajo con «📷 Foto de fondo».') : null;
+  return h('div', { class: 'stools' },
+    h('div', { class: 'sh' },
+      h('button', { class: 'ghost small', disabled: i === 0, 'aria-label': 'Subir escena', title: 'Subir', onclick: () => redo(() => SC.moveScene(p, i, -1)) }, '↑'),
+      h('button', { class: 'ghost small', disabled: i === n - 1, 'aria-label': 'Bajar escena', title: 'Bajar', onclick: () => redo(() => SC.moveScene(p, i, 1)) }, '↓'),
+      show,
+      h('button', { class: 'ghost small', disabled: n <= 2, 'aria-label': 'Borrar escena', title: 'Borrar', onclick: () => { if (confirm(`¿Borrar la escena ${i + 1}? Su frase sale del guion.`)) redo(() => SC.removeScene(p, i)); } }, '✕')),
+    h('div', { class: 'sh' }, h('span', { class: 'fine' }, '⏱'), mode, secs ? secsIn : null, secs ? h('span', { class: 'fine' }, 's') : null),
+    secs && p.voiceDur && secs < nat ? h('p', { class: 'fine' }, `La voz de esta frase dura ${nat.toFixed(1)} s: la escena no baja de eso.`) : null,
+    extra,
+    addSceneBox(p, i + 1, '＋ Escena debajo'));
+}
+function addSceneBox(p, at, label) {
+  const text = h('textarea', { rows: 2, placeholder: 'Lo que se dice en esta escena (una o más frases)', maxlength: 400 });
+  const kind = h('select', {}, Object.entries(SC.SHOWS).map(([k, v]) => h('option', { value: k }, v)));
+  const add = async () => {
+    if (!text.value.trim()) return toast('Escribe el texto de la escena.');
+    SC.addScene(p, at, text.value.trim(), kind.value === 'anim' ? {} : { show: kind.value });
+    await save(); toast(p.voiceDur ? STALE : 'Escena agregada.'); route();
+  };
+  return h('details', { class: 'addscene' }, h('summary', {}, label), text, h('div', { class: 'sh' }, kind, h('button', { class: 'primary small', onclick: add }, 'Agregar')));
 }
 
 // ── scenes of an illustrated reel ──
@@ -614,7 +742,7 @@ function pickDrawing(p, { none = false } = {}) {
     const ask = h('input', { placeholder: 'Ej.: una medusa transparente con luces', maxlength: 160 });
     const make = async () => {
       if (!ask.value.trim()) return toast('Escribe qué quieres que dibuje.');
-      const d = await busy('Dibujando con IA…', (log) => SC.newDrawing(cfg(), ask.value.trim(), { log }));
+      const d = await busy('Dibujando con IA…', (log) => SC.newDrawing(cfg(), ask.value.trim(), { log, signal: log.signal }));
       if (!d) return;
       let name = d.name; for (let i = 2; p.draws?.[name]; i++) name = `${d.name.slice(0, 20)}_${i}`;
       p.draws = { ...(p.draws || {}), [name]: d.svg }; await save(); end(`#${name}`);
@@ -635,7 +763,8 @@ function pickDrawing(p, { none = false } = {}) {
 function artScene(p, s, i, photo) {
   const last = i === p.board.length - 1, hid = SC.isHidden(p, s.text);
   const top = (mid) => h('div', { class: 'sh' }, h('span', { class: 'n' }, i + 1), mid, h('button', { class: 'ghost small', 'aria-label': hid ? 'Mostrar el texto' : 'Ocultar el texto', title: hid ? 'Texto oculto' : 'Texto en pantalla', onclick: async () => { SC.setHidden(p, s.text, !hid); await save(); route(); } }, hid ? '🔇' : '👁'));
-  if (last) return h('div', { class: 'scene' }, top(h('b', {}, 'Cierre con suscripción')), h('small', {}, s.text), photo);
+  if (last) return h('div', { class: 'scene' }, top(h('b', {}, 'Cierre con suscripción')), h('small', {}, s.text), sceneTools(p, s, i), photo);
+  if (s.show) return h('div', { class: 'scene' }, top(h('b', {}, SC.SHOWS[s.show])), h('small', {}, s.text), field('Titular', h('input', { value: s.headline || '', maxlength: 60, onchange: async (e) => { s.headline = e.target.value.trim(); await save(); } })), sceneTools(p, s, i), photo);
   const art = fillArt(s.art || autoArt(s, i, p.board.length), s);
   const put = async (x, redraw = true) => { s.art = { ...art, ...x }; delete s.art.auto; for (const k of Object.keys(s.art)) if (s.art[k] === '') delete s.art[k]; s.art = fillArt(s.art, s); await save(); if (redraw) route(); };
   const pick = (k) => h('button', { class: 'dpick', onclick: async () => { const v = await pickDrawing(p, { none: !TEMPLATES[art.t].need.includes(k) }); if (v !== undefined) put({ [k]: v }); } }, art[k] ? drawingIcon(p, art[k], 54) : h('span', { class: 'dnone' }, '+'), h('small', {}, k === 'a' ? 'Dibujo 1' : 'Dibujo 2'));
@@ -652,9 +781,10 @@ function artScene(p, s, i, photo) {
     h('small', {}, s.text),
     field('Titular · *entre asteriscos* va en color', h('input', { value: art.head || '', maxlength: 60, onchange: (e) => put({ head: e.target.value.trim() }) })),
     h('div', { class: 'dpicks' }, fields.filter((k) => k === 'a' || k === 'b').map(pick),
-      h('button', { class: 'ghost small', onclick: async () => { const ok = await busy('Imaginando otra idea…', (log) => SC.newIdeas(cfg(), p, [i], { log })); if (ok) { await save(); route(); } } }, '🎲 Otra idea')),
+      h('button', { class: 'ghost small', onclick: async () => { const ok = await busy('Imaginando otra idea…', (log) => SC.newIdeas(cfg(), p, [i], { log, signal: log.signal })); if (ok) { await save(); route(); } } }, '🎲 Otra idea')),
     fields.includes('items') ? h('div', { class: 'col' }, art.items.map(item), art.items.length < 4 ? h('button', { class: 'link', onclick: () => put({ items: [...art.items, { d: 'bien', t: 'Nuevo' }] }) }, '+ Agregar') : null) : null,
     rest.length ? h('details', { class: 'dir' }, h('summary', {}, 'Etiquetas y detalles'), h('div', { class: 'dgrid' }, rest.map((k) => (draw[k] ? draw[k]() : text(k))))) : null,
+    sceneTools(p, s, i),
     photo);
 }
 
@@ -735,9 +865,12 @@ function preview(p, { compact = false, from = 0.6 } = {}) {
     last = now;
     if (t >= total) { t = 0; if (audio) { audio.pause(); audio.currentTime = 0; } sing(); }
     // The voice enters a little after the video and ends before it: the picture follows it while it sounds.
-    if (audio && t >= SY.LEAD && t < SY.LEAD + p.voiceDur - 0.05) {
-      if (audio.paused) audio.play().catch(() => {});
-      else if (Math.abs(t - SY.LEAD - audio.currentTime) > 0.06) t = audio.currentTime + SY.LEAD;
+    if (audio) {
+      // Where the voice should be now (scenes with their own seconds leave silences between phrases).
+      const want = SC.voiceAt(proj.times, t, p.voiceDur - 0.05);
+      if (want == null) { if (!audio.paused) audio.pause(); }
+      else if (audio.paused) { audio.currentTime = want; audio.play().catch(() => {}); }
+      else if (Math.abs(want - audio.currentTime) > 0.06) t += audio.currentTime - want;
     }
     if (song && Math.abs(mix.currentTime - songAt - t) > 0.25) sing();
     bar.value = t; draw();
@@ -754,7 +887,7 @@ function preview(p, { compact = false, from = 0.6 } = {}) {
       audioUrl ||= URL.createObjectURL(blob);
       audio ||= new Audio(audioUrl);
       // The voice starts 0.25 s in, like in the export.
-      audio.currentTime = Math.max(0, t - SY.LEAD);
+      audio.currentTime = SC.voiceAt(proj.times, t, p.voiceDur) ?? 0;
       last = performance.now();
     }
     if (!playing) return;
@@ -763,7 +896,7 @@ function preview(p, { compact = false, from = 0.6 } = {}) {
   };
   const stop = () => { playing = false; btn.textContent = '▶'; cancelAnimationFrame(raf); audio?.pause(); hush(); if (!canvas.isConnected) { mix?.close(); mix = null; } };
   const btn = h('button', { class: 'play', onclick: () => (playing ? stop() : play()) }, '▶');
-  bar.oninput = () => { t = Number(bar.value); if (audio) audio.currentTime = Math.max(0, t - SY.LEAD); sing(); draw(); };
+  bar.oninput = () => { t = Number(bar.value); if (audio) { const v = SC.voiceAt(proj.times, t, p.voiceDur); if (v == null) audio.pause(); else audio.currentTime = v; } sing(); draw(); };
   requestAnimationFrame(draw);
   fonts.then(draw);
   return h('div', { class: 'pvwrap' }, canvas, h('div', { class: 'pvbar' }, btn, bar));
@@ -778,6 +911,7 @@ async function setVoice(p, blob, { src, marks = null, secs } = {}) {
   p.voiceDur = dur;
   delete p.voiceEnh;
   p.voiceSrc = src;
+  delete p.voiceStale;
   if (SY.validMarks(marks, SC.phrases(p).length, dur)) p.marks = marks; else delete p.marks;
   await save();
 }
@@ -813,6 +947,8 @@ function voiceTab(p) {
 }
 
 // 🎬 Record while the video plays, or (folded) the plain recorder with the whole text.
+// The music bed for a take, long enough for a slow read (it loops); cached by music.js.
+const bedFor = (p) => MU.renderBed(Math.ceil(Math.max(20, (SC.phraseTimes(p, 0).at(-1)?.end || 20) * 1.6) / 10) * 10, MU.scoreOf(p)).catch(() => null);
 function recordCard(p, c) {
   let mode = c.recMode || 'lead', pace = c.recPace || 2.7;
   const keep = (k, v) => { S.data.settings = { ...S.data.settings, [k]: v }; save(); };
@@ -824,11 +960,27 @@ function recordCard(p, c) {
   };
   const hints = { lead: 'Lee la frase y toca la pantalla para pasar a la siguiente. Las animaciones esperan a tu voz.', follow: 'El video avanza solo y tú lo sigues leyendo, como un doblaje.' };
   const hint = h('p', { class: 'fine' }, hints[mode]);
+  const vol = p.music ?? 0.16, sc = MU.scoreOf(p);
+  const withMusic = () => vol > 0 && c.recMusic !== false;
+  if (p.board && withMusic()) setTimeout(() => bedFor(p).catch(() => {}), 400); // ready before you press record
+  const tune = vol > 0
+    ? h('div', {}, field('Música mientras grabas', seg([[true, '🎵 Sí, que suene'], [false, 'Sin música']], c.recMusic !== false, (v) => { c.recMusic = v; keep('recMusic', v); })),
+      h('p', { class: 'fine' }, `Suena bajito para que sigas el ritmo; el video final la mezcla bajo tu voz${sc.by === 'ia' ? ' (la compuesta con IA)' : ''}. Mejor con audífonos.`))
+    : h('p', { class: 'fine' }, 'La música está apagada: actívala en la pestaña Video para que el reel la lleve bajo tu voz.');
   const paces = field('Velocidad del video', seg([[2.2, 'Lenta'], [2.7, 'Normal'], [3.1, 'Rápida']], pace, (v) => { pace = v; keep('recPace', v); }));
   paces.hidden = mode !== 'follow';
   const start = async () => {
+    const times = SC.phraseTimes(p, 0, { pace: mode === 'follow' ? pace : 2.7 });
+    let music = null;
+    if (withMusic()) {
+      const ctx = new AudioContext(); ctx.resume().catch(() => {});
+      const buffer = await busy('Preparando la música…', () => bedFor(p));
+      if (buffer === undefined) { ctx.close().catch(() => {}); return; } // cancelled with ✕
+      music = buffer ? { ctx, buffer, gain: MU.bedGain(vol, true) } : null;
+      if (!music) { ctx.close().catch(() => {}); toast('No se pudo preparar la música: grabas sin ella y el video la llevará igual.'); }
+    }
     const take = await recordOverVideo({
-      times: SC.phraseTimes(p, 0, { pace: mode === 'follow' ? pace : 2.7 }), mode, images: await loadImages(p),
+      times, mode, images: await loadImages(p), music,
       draw: (ctx, times, t, images) => drawFrame(ctx, { ...p, times }, t, { look: lookOf(p), theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle, images }),
     }).catch((e) => { toast(e.message, 'err'); return null; });
     if (!take) return;
@@ -838,7 +990,7 @@ function recordCard(p, c) {
   return h('div', { class: 'card' }, h('h3', {}, '🎬 Grabar sobre el video'),
     p.board ? [
       seg([['lead', 'Yo marco el ritmo'], ['follow', 'Sigo el video']], mode, (v) => { mode = v; hint.textContent = hints[v]; paces.hidden = v !== 'follow'; keep('recMode', v); }),
-      hint, paces,
+      hint, paces, tune,
       h('button', { class: 'rec', onclick: start }, p.voiceDur ? '● Grabar otra vez' : '● Grabar con el video'),
     ] : [h('p', { class: 'muted' }, 'Primero planea las escenas para ver el video mientras grabas.'), h('button', { class: 'ghost', onclick: () => go(`#/p/${p.id}/escenas`) }, 'Ir a escenas')],
     h('p', { class: 'fine' }, 'Graba en un lugar sin eco, con el teléfono a un palmo de la boca.'),
@@ -1157,7 +1309,7 @@ function musicCard(p) {
       h('label', {}, 'Mood'),
       h('div', { class: 'chips' }, Object.entries(MU.MOODS).map(([k, m]) => h('button', { class: `chip ${sc.mood === k ? 'on' : ''}`, 'aria-pressed': sc.mood === k ? 'true' : 'false', onclick: () => set(MU.autoScore(p, k), k) }, `${m.icon} ${m.name}`))),
       h('div', { class: 'row' }, h('button', { class: 'ghost', onclick: async () => {
-        const s = await busy('Componiendo la música…', (log) => MU.composeMusic(cfg(), p, { mood: p.mood || 'auto', log }));
+        const s = await busy('Componiendo la música…', (log) => MU.composeMusic(cfg(), p, { mood: p.mood || 'auto', log, signal: log.signal }));
         if (s) { await set(s); toast(s.by === 'ia' ? '✔ Música nueva. Escúchala con ▶' : 'La IA no respondió: la compuso la app. Escúchala con ▶'); }
       } }, '✨ Componer con IA'), h('button', { class: 'ghost', onclick: () => set(MU.autoScore(p, sc.mood, ++turn)) }, '🎲 Otra variación')),
       p.mood ? h('button', { class: 'link', onclick: async () => { delete p.mood; await set(MU.autoScore(p)); } }, 'Que el mood siga al guion') : '',
@@ -1182,7 +1334,7 @@ function videoTab(p) {
       const images = await loadImages(p);
       await fonts;
       return exportMp4(proj, { look: lookOf(p), theme: themeOf(p), power: c.power, closer: c.closer, handle: c.handle, music: p.music ?? 0.16, score: MU.scoreOf(p), images }, {
-        voiceBuffer, onProgress: (x) => { log(`${Math.round(x * 100)} %`); bar.firstChild.style.width = `${x * 100}%`; },
+        voiceBuffer, signal: log.signal, onProgress: (x) => { log(`${Math.round(x * 100)} %`); bar.firstChild.style.width = `${x * 100}%`; },
       });
     });
     if (!blob) return;
@@ -1221,7 +1373,7 @@ const tags = (a) => (Array.isArray(a) ? a : String(a || '').split(/\s+/)).filter
 
 function publishTab(p) {
   const gen = async () => {
-    const t = await busy('Escribiendo los textos de cada red…', (log) => SC.publishTexts(cfg(), p, { log }));
+    const t = await busy('Escribiendo los textos de cada red…', (log) => SC.publishTexts(cfg(), p, { log, signal: log.signal }));
     if (!t) return;
     p.publish = t; await save(); route();
   };
@@ -1350,7 +1502,7 @@ function channelDetail(ch) {
       field('Notas', notes),
       h('button', { class: 'primary', onclick: async () => {
         await keep();
-        const rep = await busy('Analizando con las skills…', (log) => CH.analyze(cfg(), ch, { log }));
+        const rep = await busy('Analizando con las skills…', (log) => CH.analyze(cfg(), ch, { log, signal: log.signal }));
         if (!rep) return; ch.report = rep; await save(); route();
       } }, r ? '↻ Analizar otra vez' : '✦ Analizar con skills')),
     r ? h('div', { class: 'card report' },
@@ -1442,7 +1594,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.9 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.10 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.

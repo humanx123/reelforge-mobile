@@ -508,7 +508,7 @@ export function drawIllustrated(ctx, proj, t, opts = {}) {
       ctx.save(); ctx.translate(0, 450); (DRAW[art.t] || DRAW.solo)(); ctx.restore();
     }
     ctx.restore();
-    if (!sc.mute) captions(ctx, sc, last ? null : art, pal, Math.max(0, t - start), times[idx].end - start);
+    if (!sc.mute) captions(ctx, sc, last ? null : art, pal, Math.max(0, t - start), times[idx].ve != null ? times[idx].ve - times[idx].vs : times[idx].end - start);
     if (last && proj.credit) { ctx.save(); ctx.globalAlpha = 0.85 * prog(lt, 0.4, 0.4); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = F(30, 800); wrap(ctx, `Fuente: ${proj.credit}`, 860).slice(0, 3).forEach((l, i) => ctx.fillText(l, 540, 1605 + i * 38)); ctx.restore(); }
   }
   const total = (times.at(-1)?.end ?? 1) + 1.6;

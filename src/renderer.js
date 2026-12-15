@@ -380,7 +380,10 @@ function subtitles(ctx, sc, lt, dur, th) {
   ctx.restore();
 }
 
+const spoken = (x, start) => (x.ve != null ? x.ve - x.vs : x.end - start);
 export function drawFrame(ctx, proj, t, opts = {}) {
+  const at = sceneIndex(proj.times || [], t);
+  if (proj.board?.[at]?.show && SHOW_DRAW[proj.board[at].show]) { drawShowFrame(ctx, proj, t, opts, at); return; }
   if (proj.motion === 'ilustrado') { drawIllustrated(ctx, proj, t, opts); return; }
   const look = LOOKS[opts.look] || LOOKS.limpio;
   const th = resolve(opts.look, THEMES[opts.theme] || THEMES.brasa);
@@ -447,7 +450,110 @@ export function drawFrame(ctx, proj, t, opts = {}) {
     ctx.restore();
   }
   ctx.globalAlpha = out;
-  if (!sc.mute) subtitles(ctx, sc, lt, times[idx].end - start, th);
+  if (!sc.mute) subtitles(ctx, sc, lt, spoken(times[idx], start), th);
+  ctx.globalAlpha = 1;
+  if (look.over) { ctx.save(); look.over(ctx, tt); ctx.restore(); }
+  const total = (times[times.length - 1]?.end ?? 1) + 1.6;
+  ctx.fillStyle = th.edge; ctx.fillRect(0, H - 10, W, 10);
+  ctx.fillStyle = th.accent; ctx.fillRect(0, H - 10, W * clamp(t / total), 10);
+}
+
+// ── scene formats chosen by hand (SHOWS in scenes.js) ──
+// They replace the animation of one scene with a full-screen format; voice, subtitles and timing stay the same.
+const sceneIndex = (times, t) => { const i = times.findIndex((x, k) => t < (times[k + 1]?.start ?? Infinity)); return i < 0 ? times.length - 1 : i; };
+const firstNumber = (s) => (String(s || '').match(/[-+]?\d[\d.,]*\s*(%|por ciento|millones|mil)?/i) || [''])[0].replace(/\s*por ciento/i, '%').trim();
+function wordsPop(ctx, text, lt, dur, th, color) {
+  const words = String(text).split(/\s+/).filter(Boolean);
+  const n = words.length, per = Math.max(0.18, (dur - 0.4) / Math.max(1, n));
+  const shown = Math.min(n, Math.floor(lt / per) + 1);
+  const i0 = Math.max(0, shown - 3);
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  words.slice(i0, shown).forEach((w, k, arr) => {
+    const age = lt - (i0 + k) * per, cur = k === arr.length - 1;
+    const sz = cur ? 150 : 92;
+    const { size } = fitText(ctx, up(w), 960, 1, sz, 50, 900);
+    ctx.globalAlpha = (cur ? 1 : 0.42) * clamp(age / 0.12);
+    const s = cur ? back(prog(age, 0, 0.3)) : 1;
+    ctx.save(); ctx.translate(W / 2, 760 + (k - arr.length + 1) * 150); ctx.scale(s, s);
+    ctx.font = font(size, 900); inkText(ctx, up(w), 0, 0, size, cur ? color : th.text);
+    ctx.restore();
+  });
+  ctx.restore();
+}
+const SHOW_DRAW = {
+  titular: (ctx, sc, lt, dur, th, c) => { headline(ctx, sc.headline || sc.text, 640, c, lt, { size: 132, maxLines: 4 }); },
+  palabras: (ctx, sc, lt, dur, th, c) => wordsPop(ctx, sc.text, lt, dur, th, c),
+  cifra: (ctx, sc, lt, dur, th, c) => {
+    const v = sc.value || firstNumber(sc.text) || sc.headline || '?';
+    const p = prog(lt, 0.1, 1.1);
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const txt = counterText(v, p), { size } = fitText(ctx, txt, 940, 1, 300, 110, 900);
+    ctx.font = font(size, 900); ctx.translate(W / 2, 640); const s = back(prog(lt, 0, 0.5)); ctx.scale(s, s);
+    inkText(ctx, txt, 0, 0, size, c); ctx.restore();
+    headline(ctx, sc.label || sc.headline, 900, th.text, lt - 0.4, { size: 72, maxLines: 2 });
+  },
+  pregunta: (ctx, sc, lt, dur, th, c) => {
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.globalAlpha *= 0.9;
+    const s = back(prog(lt, 0, 0.6)) * (1 + 0.04 * Math.sin(lt * 4));
+    ctx.translate(W / 2, 470); ctx.rotate(Math.sin(lt * 2) * 0.06); ctx.scale(s, s);
+    ctx.font = font(380, 900); inkText(ctx, '?', 0, 0, 380, c); ctx.restore();
+    headline(ctx, sc.headline || sc.text, 860, th.text, lt - 0.3, { size: 84, maxLines: 4 });
+  },
+  cita: (ctx, sc, lt, dur, th, c, proj) => {
+    ctx.save(); ctx.textAlign = 'center'; ctx.globalAlpha *= ease(prog(lt, 0, 0.5));
+    ctx.font = font(300, 900); ctx.fillStyle = c; ctx.fillText('\u201C', W / 2, 520); ctx.restore();
+    const q = sc.quote || sc.headline || sc.text;
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const { lines, size } = fitText(ctx, q, 900, 5, 72, 42, 800);
+    ctx.font = font(size, 800); ctx.fillStyle = th.text;
+    lines.forEach((l, i) => { ctx.globalAlpha = ease(prog(lt, 0.2 + i * 0.12, 0.5)); ctx.fillText(l, W / 2, 640 + i * size * 1.25); });
+    const src = sc.cite || proj.refs?.find((r) => r.use)?.short || proj.refs?.[0]?.short || '';
+    if (src) {
+      ctx.globalAlpha = ease(prog(lt, 0.7, 0.5)); ctx.font = font(36, 700); ctx.fillStyle = th.muted;
+      wrap(ctx, src, 860).slice(0, 2).forEach((l, i) => ctx.fillText(l, W / 2, 660 + lines.length * size * 1.25 + 40 + i * 44));
+    }
+    ctx.restore();
+  },
+  foto: (ctx, sc, lt, dur, th, c, proj, img) => {
+    if (!img) { headline(ctx, sc.headline || sc.text, 700, c, lt, { size: 110 }); return; }
+    const z = 1.04 + 0.1 * clamp(lt / Math.max(1, dur));
+    const r = Math.max(W / img.width, H / img.height) * z, iw = img.width * r, ih = img.height * r;
+    ctx.save(); ctx.globalAlpha = clamp(lt / 0.3); ctx.drawImage(img, (W - iw) / 2, (H - ih) / 2, iw, ih); ctx.restore();
+    const g = ctx.createLinearGradient(0, 1100, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.8)');
+    ctx.fillStyle = g; ctx.fillRect(0, 1100, W, H - 1100);
+    if (sc.headline) headline(ctx, sc.headline, 260, '#ffffff', lt - 0.2, { size: 80, maxLines: 2 });
+  },
+  dato: (ctx, sc, lt, dur, th, c) => {
+    const p = back(prog(lt, 0, 0.55)), w = 900, hh = 560;
+    ctx.save(); ctx.translate(W / 2, 680); ctx.scale(p, p);
+    ctx.beginPath(); ctx.roundRect(-w / 2, -hh / 2, w, hh, 48); ctx.fillStyle = th.panel; ctx.fill(); ctx.lineWidth = 6; ctx.strokeStyle = c; ctx.stroke();
+    ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(-w / 2 + 50, -hh / 2 + 50, 220, 64, 32); ctx.fill();
+    ctx.fillStyle = onColor(c); ctx.font = font(38, 900); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(up('Dato'), -w / 2 + 160, -hh / 2 + 84);
+    const { lines, size } = fitText(ctx, sc.headline || sc.text, w - 120, 4, 76, 44, 900);
+    ctx.font = font(size, 900); ctx.fillStyle = th.text; ctx.textAlign = 'left';
+    lines.forEach((l, i) => ctx.fillText(l, -w / 2 + 60, -hh / 2 + 190 + i * size * 1.15));
+    ctx.restore();
+  },
+  pausa: (ctx, sc, lt, dur, th, c) => {
+    ctx.save(); ctx.fillStyle = c; ctx.globalAlpha = 0.9 * ease(prog(lt, 0, 0.4)); ctx.fillRect(0, 0, W, H); ctx.restore();
+    if (sc.headline) { ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; const { size } = fitText(ctx, up(sc.headline), 900, 1, 140, 60, 900); ctx.font = font(size, 900); ctx.fillStyle = onColor(c); ctx.globalAlpha = ease(prog(lt, 0.2, 0.4)); ctx.fillText(up(sc.headline), W / 2, 800); ctx.restore(); }
+  },
+};
+function drawShowFrame(ctx, proj, t, opts, idx) {
+  const look = LOOKS[opts.look] || LOOKS.limpio;
+  const th = resolve(opts.look, THEMES[opts.theme] || THEMES.brasa);
+  const tt = look.fps ? Math.floor(t * look.fps + 1e-6) / look.fps : t;
+  A = { look, ink: look.ink, th, t: tt };
+  const times = proj.times, sc = proj.board[idx], x = times[idx];
+  const start = x.start, end = times[idx + 1]?.start ?? x.end + 1.6, dur = end - start, lt = Math.max(0, t - start);
+  const seed = hash(proj.id || proj.title || 'reel');
+  if (look.bg) look.bg(ctx, tt, seed, th, { idx, lt }); else background(ctx, th, t, seed, opts.power);
+  const out = idx < times.length - 1 ? clamp((end - t) / 0.22) : 1;
+  ctx.save(); ctx.globalAlpha = out;
+  SHOW_DRAW[sc.show](ctx, sc, lt, dur, th, sceneColor(sc, th), proj, opts.images?.[idx]);
+  ctx.restore();
+  ctx.globalAlpha = out;
+  if (!sc.mute && sc.show !== 'palabras') subtitles(ctx, sc, lt, spoken(x, start), th);
   ctx.globalAlpha = 1;
   if (look.over) { ctx.save(); look.over(ctx, tt); ctx.restore(); }
   const total = (times[times.length - 1]?.end ?? 1) + 1.6;

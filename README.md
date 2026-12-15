@@ -61,15 +61,17 @@ En **Ajustes › Claude o ChatGPT** pega tu clave API de Anthropic u OpenAI y to
 
 ## Qué hace
 1. **Guion**: a partir de un tema, y opcionalmente una fuente o tus notas.
+   - **🔎 Investigar con fuentes reales**: un chat en Crear busca artículos en OpenAlex, PubMed y Crossref, responde citando sólo lo encontrado ([n] con DOI) y pasa las referencias elegidas a Fuente o notas. La escena tipo **cita** las usa.
    - En **Crear** eliges antes la **duración** (15 a 90 s u otra), el **ritmo**, cómo se anima (**Ilustrado**, **Cine 3D** o **Simple**), los **colores** y los **tipos de animación**. El guion y las escenas se escriben para eso; lo que no elijas lo decide la IA.
    - Con **variaciones A/B del gancho**, para elegir el más fuerte o probarlos como trial reels.
    - **➕ Más diálogo o contenido**: amplía el guion con diálogo, contexto, un ejemplo o detalle de los datos. Cada frase se puede **mostrar en pantalla o sólo narrar**.
 2. **Escenas**: la IA planea una escena por frase.
    - **🎨 Ilustrado** (el modo inicial): una metáfora visual por frase, con dibujos grandes que actúan en 15 tipos de escena. Si la biblioteca no tiene un dibujo, la IA lo crea y la app lo limpia y lo revisa. El programa mide el plan y le pide a la IA corregir sólo las escenas flojas, para sacar más de los modelos gratis.
    - Puedes cambiar dibujos, titular y tipo de escena, o pedir **🎲 Otra idea**.
+   - **Editor de escenas**: agrega, borra y mueve escenas con ↑/↓ (la de arriba va primero); cada una dura según su texto o los **segundos fijos** que pongas, y tiene un **tipo**: animación, titular, palabras, cifra, pregunta, cita, foto, dato o pausa. Si ya había voz, cada frase suena al inicio de su escena.
    - Los subtítulos son karaoke y pintan en color las palabras clave.
 3. **Voz**: tres formas de ponerla, siempre sincronizada con las animaciones.
-   - **🎬 Grabar sobre el video**: el reel corre en pantalla completa mientras lees la frase de abajo.
+   - **🎬 Grabar sobre el video**: el reel corre en pantalla completa mientras lees la frase de abajo. La música del reel (también la compuesta con IA) suena bajito durante la toma y el video final la mezcla bajo tu voz.
      - *Yo marco el ritmo*: tocas la pantalla para pasar de frase y las animaciones esperan a tu voz.
      - *Sigo el video*: avanza solo, como un doblaje, a velocidad lenta, normal o rápida.
      - Al terminar, la app recorta los silencios y mueve cada escena al inicio real de su frase.

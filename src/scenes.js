@@ -10,6 +10,11 @@ import { LOOKS } from './looks.js';
 import { cleanOptions, budget, offBy, scriptBlock, lookBlock, boardBlock, fit } from './options.js';
 
 export const KINDS = ['hook', 'stat', 'icon', 'compare', 'list', 'warning', 'process', 'cta'];
+/** What each scene shows. «Animación» is the reel's own motion; the rest are full-screen formats that work in any style. */
+export const SHOWS = {
+  anim: 'Animación', titular: 'Titular grande', palabras: 'Palabra por palabra', cifra: 'Cifra gigante', pregunta: 'Pregunta',
+  cita: 'Cita de la fuente', foto: 'Foto a pantalla completa', dato: 'Tarjeta de dato', pausa: 'Pausa con color',
+};
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
 
 export const splitScript = (script) => String(script || '').split(/\r?\n|(?<=[.!?])\s+/).map((l) => l.trim()).filter(Boolean);
@@ -19,7 +24,31 @@ const wordsOf = (s) => String(s).split(/\s+/).filter(Boolean).length;
 // When each phrase is on screen. With a recorded voice the phrases share its length by word count;
 // without one they follow a natural speaking pace (about 2.7 words per second).
 // `p.marks` (a voice recorded over the video, or the times ElevenLabs returns) puts each scene exactly on its phrase.
-export function phraseTimes(p, voiceDuration = 0, { pace = 2.7 } = {}) {
+export function phraseTimes(p, voiceDuration = 0, opts = {}) {
+  const base = naturalTimes(p, voiceDuration, opts);
+  const fixed = (p.board || []).map((s) => secsOf(s));
+  if (!fixed.some(Boolean)) return base;
+  // A scene with its own seconds lasts that long. With a voice it never cuts the phrase short: the voice of that phrase
+  // plays at the start of its scene (vs–ve say which part of the recording) and the rest of the scene is silent.
+  let t = LEAD;
+  return base.map((x, i) => {
+    const nat = x.end - x.start, d = fixed[i] ? (voiceDuration ? Math.max(fixed[i], nat) : fixed[i]) : nat;
+    const r = { text: x.text, start: t, end: t + d, ...(voiceDuration && { vs: x.start - LEAD, ve: x.end - LEAD }) };
+    t += d;
+    return r;
+  });
+}
+/** Seconds a scene asked for by hand (0 = it follows its text). */
+export const secsOf = (s) => { const n = Number(s?.secs); return Number.isFinite(n) && n >= 1 ? Math.min(30, Math.round(n * 2) / 2) : 0; };
+/** Where the recorded voice should be at second `t` of the video, or null while it is silent. */
+export function voiceAt(times, t, voiceDuration) {
+  if (!times.some((x) => x.vs != null)) return t >= LEAD && t < LEAD + voiceDuration ? t - LEAD : null;
+  const x = times.find((y) => t >= y.start && t < y.end);
+  if (!x || x.vs == null) return null;
+  const off = x.vs + (t - x.start);
+  return off < x.ve ? off : null;
+}
+function naturalTimes(p, voiceDuration = 0, { pace = 2.7 } = {}) {
   const list = phrases(p);
   if (voiceDuration && validMarks(p.marks, list.length, voiceDuration)) {
     return list.map((text, i) => ({ text, start: LEAD + p.marks[i], end: LEAD + (p.marks[i + 1] ?? voiceDuration) }));
@@ -231,6 +260,8 @@ export function normalizeBoard(raw, p) {
       ...(typeof s.img === 'string' && s.img && { img: s.img }),
       ...(s.art && typeof s.art === 'object' && { art: s.art }),
       ...(isHidden(p, text) && { mute: true }),
+      ...(secsOf(s) && { secs: secsOf(s) }),
+      ...(SHOWS[s.show] && s.show !== 'anim' && { show: s.show }),
     };
   });
 }
@@ -341,4 +372,47 @@ export const newDrawing = async (cfg, what, opts) => drawOne(solo(await stronges
 
 export async function publishTexts(cfg, p, opts = {}) {
   return askJson(cfg, publishPrompt(p, cfg), opts);
+}
+
+// ── editing the order of the scenes ──
+// Scenes are the phrases of the script: the first one is the hook and the last one the closing.
+function setPhrases(p, list) {
+  p.hook = list[0] || '';
+  p.cta = list.length > 1 ? list[list.length - 1] : '';
+  p.script = list.slice(1, -1).join('\n');
+}
+function rebuild(p, list, board) {
+  setPhrases(p, list);
+  p.board = board;
+  alignBoard(p);
+  p.board = normalizeBoard({ scenes: p.board }, p);
+  // The recorded voice keeps its order: it no longer matches until it is made again.
+  p.marks = null;
+  if (p.voiceDur) p.voiceStale = true;
+  return p.board;
+}
+export function moveScene(p, i, dir) {
+  const list = phrases(p), j = i + dir;
+  if (!p.board || j < 0 || j >= list.length || i < 0 || i >= list.length) return p.board;
+  const board = p.board.map((s) => ({ ...s }));
+  [list[i], list[j]] = [list[j], list[i]];
+  [board[i], board[j]] = [board[j], board[i]];
+  board.forEach((s, k) => { s.text = list[k]; if (k && k < list.length - 1 && ['hook', 'cta'].includes(s.kind)) s.kind = 'icon'; });
+  return rebuild(p, list, board);
+}
+export function addScene(p, at, text, extra = {}) {
+  const parts = splitScript(text);
+  if (!parts.length) return p.board;
+  const list = phrases(p), board = (p.board || []).map((s) => ({ ...s }));
+  const pos = Math.max(0, Math.min(list.length, at));
+  list.splice(pos, 0, ...parts);
+  board.splice(pos, 0, ...parts.map((t) => ({ text: t, ...extra })));
+  return rebuild(p, list, board);
+}
+export function removeScene(p, i) {
+  const list = phrases(p);
+  if (list.length <= 2 || i < 0 || i >= list.length) return p.board;
+  const board = p.board.map((s) => ({ ...s }));
+  list.splice(i, 1); board.splice(i, 1);
+  return rebuild(p, list, board);
 }

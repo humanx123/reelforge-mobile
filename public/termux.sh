@@ -36,7 +36,9 @@ main() {
       apt_get update || die "Termux no pudo leer sus repositorios. Si lo instalaste de Google Play, usa el de F-Droid. Si no, ejecuta «termux-change-repo» y repite."
       # A fresh Termux must be upgraded first: new Node with old libraries does not start.
       apt_get full-upgrade || die "No se pudieron actualizar los paquetes de Termux."
-      apt_get install nodejs-lts curl tar coreutils || die "No se pudo instalar Node."
+      apt_get install nodejs-lts curl tar coreutils || apt_get install nodejs curl tar coreutils || die "No se pudo instalar Node."
+      # Some mirrors still carry an older Node LTS: the current Node also works.
+      node_ok || { say "Ese Node es antiguo; instalo el actual…"; apt_get install nodejs || true; }
     fi
   else
     bindir="$HOME/.local/bin"
