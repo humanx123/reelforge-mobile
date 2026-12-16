@@ -1630,7 +1630,7 @@ function settingsView() {
           if (!confirm('¿Borrar tu cuenta, tus ajustes y todos tus proyectos, fotos y videos de este teléfono? No se puede deshacer.')) return;
           await ST.deleteAccount(S.session); S.session = null; S.data = null; route();
         } }, 'Borrar cuenta'))),
-    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.10 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
+    h('p', { class: 'fine center' }, 'ReelForge Móvil 1.11 · código abierto · ', ext('https://humanx123.github.io/reelforge-mobile/descargar/#guia', 'Guía paso a paso')));
 }
 
 // ☁ Personal cloud server: created from the email, fed with the user's free provider keys.
