@@ -16,7 +16,7 @@ export const PC_METHODS = [
 // http://192.168.1.50:31416/v1 → http://192.168.1.50:31416
 export const relayBase = (c) => (c?.pc && c.baseUrl ? c.baseUrl.replace(/\/v1\/?$/, '') : '');
 
-async function req(url, { method = 'GET', body, key, ms = 8000 } = {}) {
+export async function req(url, { method = 'GET', body, key, ms = 8000 } = {}) {
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${key}` };
   if (Capacitor.isNativePlatform()) {
     const r = await CapacitorHttp.request({ url, method, headers, data: body, connectTimeout: 5000, readTimeout: ms });
@@ -43,7 +43,7 @@ export async function pcStatus(c) {
 }
 
 const toB64 = (blob) => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1]); f.onerror = rej; f.readAsDataURL(blob); });
-const fromB64 = (b64, type) => { const s = atob(b64); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return new Blob([a], { type }); };
+export const fromB64 = (b64, type) => { const s = atob(b64); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return new Blob([a], { type }); };
 
 export async function pcEnhance(c, method, blob) {
   const base = relayBase(c);

@@ -17,6 +17,7 @@ import * as NT from './notify.js';
 import * as CH from './channels.js';
 import { scanQr } from './qr.js';
 import * as EN from './enhance.js';
+import * as PV from './pcvoice.js';
 import * as EL from './eleven.js';
 import * as SY from './sync.js';
 import * as OP from './options.js';
@@ -942,6 +943,7 @@ function voiceTab(p) {
       : h('p', { class: 'muted' }, 'Sin voz, el video usa sólo música y subtítulos. Graba la tuya o crea una con ElevenLabs.'),
     recordCard(p, c),
     elevenCard(p, c),
+    pcVoiceCard(p, c),
     p.voiceDur && !aiVoice(p) ? enhanceCard(p) : null,
     h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => go(`#/p/${p.id}/video`) }, 'Siguiente: video ›')));
 }
@@ -1047,6 +1049,40 @@ function syncBox(p) {
     h('p', { class: 'fine' }, has ? 'Cada escena entra cuando empieza su frase.' : 'Las escenas se reparten según el largo de cada frase. Para que sigan tu voz, graba sobre el video.'),
     pv, h('details', { class: 'help' }, h('summary', {}, 'Ajustar la sincronía frase por frase'), rows,
       has ? h('button', { class: 'link', onclick: async () => { delete p.marks; await save(); route(); } }, 'Repartir automáticamente') : null));
+}
+
+// 🎙 La voz clonada en VoiceStudio de la PC: el guion se lee allá y vuelve al celular, sin claves aquí.
+function pcVoiceCard(p, c) {
+  const head = h('h3', {}, '🎙 Voz de mi PC (VoiceStudio)');
+  if (!EN.relayBase(c)) {
+    return h('div', { class: 'card' }, head,
+      h('p', { class: 'fine' }, 'Usa las voces que creaste en VoiceStudio en tu PC. Conecta tu PC primero.'),
+      h('button', { class: 'ghost', onclick: () => go('#/ajustes/pc') }, 'Conectar mi PC ›'));
+  }
+  const box = h('div', {}, h('p', { class: 'muted' }, 'Buscando tus voces en la PC…'));
+  PV.pcVoices(c).then((list) => {
+    if (!list.length) { box.replaceChildren(h('p', { class: 'note warn' }, 'Tu PC no tiene voces de VoiceStudio. Abre VoiceStudio en la PC y crea una voz.')); return; }
+    let cur = list.find((v) => v.id === p.pcVoice) || list[0];
+    const sel = h('select', { onchange: async (e) => { cur = list.find((v) => v.id === e.target.value); p.pcVoice = cur.id; await save(); } },
+      list.map((v) => h('option', { value: v.id, selected: v.id === cur.id }, v.name)));
+    box.replaceChildren(sel, h('button', { class: 'primary', onclick: async () => {
+      if (p.voiceDur && !confirm('Esto reemplaza la voz actual del reel. ¿Continuar?')) return;
+      const text = PV.narrationOf(SC.phrases(p));
+      const ok = await busy('Creando la voz…', async (log) => {
+        log(cur.name);
+        const r = await PV.pcSpeak(c, cur.id, text);
+        // Sin tiempos de la PC: se reparten por longitud y se ajustan a las pausas reales (igual que con ElevenLabs).
+        const buf = await EN.decode(r.blob);
+        const secs = buf.duration;
+        const marks = SY.snapMarks(SC.phraseTimes({ ...p, marks: null }, secs).map((x) => x.start - SY.LEAD), SY.levels(buf.getChannelData(0), buf.sampleRate));
+        await setVoice(p, r.blob, { src: `VoiceStudio · ${cur.name}`, marks, secs });
+        return true;
+      });
+      if (ok) { toast('✔ Voz lista. Escúchala con ▶'); route(); }
+    } }, '🎙 Leer con mi voz de la PC'));
+  }).catch((e) => box.replaceChildren(h('p', { class: 'note warn' }, e.message)));
+  return h('div', { class: 'card' }, head, box,
+    h('p', { class: 'fine' }, 'Tu PC lee el guion con la voz que clonaste en VoiceStudio. Es gratis y la voz no sale de tu red.'));
 }
 
 // 🗣 The script read by ElevenLabs with the user's own key.
